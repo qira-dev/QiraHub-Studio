@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__qhs__sub_generate",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qhs hook pre"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__qhs__sub_status",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qhs hook post"
+          }
+        ]
+      }
+    ]
+  }
+}

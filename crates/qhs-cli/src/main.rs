@@ -1,36 +1,17 @@
-//! The `qhs` binary.
-//!
-//! The command line, model manager, job runner and MCP server are built in
-//! Phase 6 of `plan/05_ROADMAP_PHASES.md` (`plan/07_MCP_AND_AGENT_SPEC.md`).
-//! Until then the binary identifies itself and reports the compute pool of
-//! the host it runs on.
+//! Binary entrypoint for `qhs`.
 
-fn main() {
-    println!("{}", banner());
-}
+use std::process::ExitCode;
 
-/// What the binary prints: its version and the worker pool of this host.
-fn banner() -> String {
-    format!(
-        "qhs {}\ncompute workers: {} (one per physical core)",
-        env!("CARGO_PKG_VERSION"),
-        qhs_core::threading::CorePool::detect().workers(),
-    )
-}
+use qhs_cli::cli::{execute, parse_args};
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_banner_names_the_engine_and_its_pool() {
-        let banner = banner();
-        assert!(banner.starts_with("qhs "), "{banner}");
-        let workers = qhs_core::threading::CorePool::detect().workers();
-        assert!(
-            banner.contains(&format!("compute workers: {workers}")),
-            "{banner}"
-        );
-        assert!(banner.ends_with("(one per physical core)"), "{banner}");
+fn main() -> ExitCode {
+    let args = std::env::args().skip(1);
+    match parse_args(args).and_then(execute) {
+        Ok(0) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code as u8),
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
     }
 }

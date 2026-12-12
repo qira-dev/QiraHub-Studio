@@ -12,3 +12,17 @@ path = "src/main.rs"
 
 [dependencies]
 qhs-core.workspace = true
+qhs-asm-kernels = { path = "../qhs-asm-kernels" }
+qhs-media.workspace = true
+qhs-dsp-vad = { path = "../qhs-dsp-vad" }
+qhs-asr = { path = "../qhs-asr" }
+qhs-translate = { path = "../qhs-translate" }
+qhs-subtitle = { path = "../qhs-subtitle" }
+
+bytemuck = "1"
+getrandom = "0.2"
+memmap2 = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+unicode-normalization = "0.1"

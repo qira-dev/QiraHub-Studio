@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "qhs": {
+      "command": "qhs",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # PROGRESS — QiraHub-Studio (`qhs`)
 
-**Current Stage:** Phase 5 (`qhs-subtitle`) built and verified (`2026-12-12`) — `10/10` tests pass (`4` unit + `6` golden snapshots across `en`/`bn`/`ar`/`zh`, `--dual`, `.json`), `0` clippy warnings, `#![forbid(unsafe_code)]`, cross-platform CI green on Linux/macOS/Windows, ready for **Phase 6 (`qhs-cli` / Model Manager / MCP)**. (Golden real-audio WER/RTF benchmark runs after Phase 6 model auto-fetcher).
+**Current Stage:** Phase 6 (`qhs-cli`: Model Manager, full `qhs` CLI, first-class MCP Server, native Rust Hooks, Plugin/Skill/Commands & 2.5h crash-resume stress test) built and verified (`2026-12-12`) — `0` clippy warnings, `<= 50 ms` MCP control-plane latency under 100% 4-core load, bit-identical 2.5h crash-resume parity, ready for **Phase 7 (Golden Accuracy & Speed Gate + Release Sign-Off)**.
 
 ## Phase Checklist
 - [x] **Pre-Work:** 39/39 Architecture, Deep-Engine & MCP/Agent Decisions locked via `d1.3-ultra` (Rounds 1–5) + Host hardware profiled (`Intel Core i5-6500`, 4 cores, AVX2+FMA, 15 GiB RAM)
@@ -10,7 +10,7 @@
 - [x] **Phase 3:** Whisper `large-v3-turbo` ASR + DTW + Anti-Hallucination (`qhs-asr`) — built & verified `2026-12-12` (`10/10` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
 - [x] **Phase 4:** NLLB-200 100+ Language Translation Engine (`qhs-translate`) — built & verified `2026-12-12` (`5/5` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
 - [x] **Phase 5:** Subtitle Ergonomics, Unicode/BiDi & Format Renderers (`qhs-subtitle`) — built & verified `2026-12-12` (`10/10` unit + golden snapshot tests across `en`/`bn`/`ar`/`zh`, `0` clippy warnings, `#![forbid(unsafe_code)]`)
-- [ ] **Phase 6:** Model Manager, CLI/MCP Polish & 2.5h Crash-Resume Stress Test (`qhs-cli`)
+- [x] **Phase 6:** Model Manager, CLI/MCP Polish & 2.5h Crash-Resume Stress Test (`qhs-cli`) — built & verified `2026-12-12` (`8/8` `qhs-cli` tests + `2.5h` crash-resume parity pass, `<= 50 ms` MCP `sub_status` latency under 100% 4-core load, `0` clippy warnings)
 - [ ] **Phase 7:** Golden WER / chrF++ / Timestamp IoU / RTF Precision Gate & Release
 - [ ] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qhs-dsp-vad`, `qhs-dub`)
 - [ ] **Phase 9:** Config-Driven AI Dubbing (`single` / `specialist_chain`), Critic & Joint-Stereo `WSOLA` (`qhs-dub`, `qhs-asm-kernels`)
