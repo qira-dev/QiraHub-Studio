@@ -292,11 +292,13 @@ where
         &mut on_progress,
     )?;
 
+    drop(wal_mtx);
     let wal_state_after_asr = if cfg.resume {
         WalState::load(&wal_path)?
     } else {
         WalState::default()
     };
+    let wal_mtx = Mutex::new(WalWriter::resume(&wal_path)?);
 
     let needs_nllb = master.segments.iter().any(|seg| {
         cfg.target_langs
@@ -457,11 +459,13 @@ where
         &mut on_progress,
     )?;
 
+    drop(wal_mtx);
     let wal_state_after_asr = if cfg.resume {
         WalState::load(&wal_path)?
     } else {
         WalState::default()
     };
+    let wal_mtx = Mutex::new(WalWriter::resume(&wal_path)?);
     let translated_tracks = translate_transcript(
         translator,
         &master,
