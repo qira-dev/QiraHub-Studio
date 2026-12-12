@@ -6,10 +6,10 @@
 
 ## 1. Decoupled Dual-Engine Contract (`sub` | `dub` | `both`)
 
-1. **Modes (`qh` CLI):**
-   - `qh sub <input>`: Runs the subtitle engine only (`qh-media` 16 kHz Mono tap -> `qh-dsp-vad` -> `qh-asr` -> `qh-translate` -> `qh-subtitle` -> optional `qh-mux` or sidecar `.srt/.vtt/.ass`).
-   - `qh dub <input>`: Runs `qh-dub` only (`qh-media` Dual-Tap 48 kHz Stereo + 16 kHz Mono -> `CanonicalPlate` -> `single`/`specialist_chain` -> WSOLA -> Mixing -> Opus/AAC -> `qh-mux` or `--sidecar-audio`).
-   - `qh both <input>`: Shares **one** `qh-media` Dual-Tap demux/decode pass and **one** `qh-asr` pass, executes `sub` and `dub` in isolated WAL subdirectories (`~/.cache/qirahub/jobs/<blake3>/{sub,dub}/wal.jsonl`), and merges **once** at single-pass `qh-mux`.
+1. **Modes (`qhs` CLI):**
+   - `qhs sub <input>`: Runs the subtitle engine only (`qh-media` 16 kHz Mono tap -> `qh-dsp-vad` -> `qh-asr` -> `qh-translate` -> `qh-subtitle` -> optional `qh-mux` or sidecar `.srt/.vtt/.ass`).
+   - `qhs dub <input>`: Runs `qh-dub` only (`qh-media` Dual-Tap 48 kHz Stereo + 16 kHz Mono -> `CanonicalPlate` -> `single`/`specialist_chain` -> WSOLA -> Mixing -> Opus/AAC -> `qh-mux` or `--sidecar-audio`).
+   - `qhs both <input>`: Shares **one** `qh-media` Dual-Tap demux/decode pass and **one** `qh-asr` pass, executes `sub` and `dub` in isolated WAL subdirectories (`~/.cache/qhs/jobs/<blake3>/{sub,dub}/wal.jsonl`), and merges **once** at single-pass `qh-mux`.
 2. **Input Preservation (`--keep-original` defaults `true`):**
    - Input video (`H.264`, `HEVC`, `AV1`, `VP9`) is 100% read-only; **zero video re-encoding**.
    - All pre-existing original audio tracks (Main, Commentary, Audio Description), subtitle tracks, chapter markers, cover art, and ASS font attachments (`TTF`/`OTF`) are copied bit-for-bit by default.
@@ -138,7 +138,7 @@ pub enum DubMode {
 
 ---
 
-## 6. Phase 11 — 250-Track Single-Pass Muxer, `0-FD` Subtitles & `qh probe`
+## 6. Phase 11 — 250-Track Single-Pass Muxer, `0-FD` Subtitles & `qhs probe`
 
 1. **`0-FD` RAM Subtitles & Script-Scoped Typography (`qh-subtitle`):**
    - All `1..200+` subtitle tracks stay in RAM as compact `Vec<SubtitleCue>` (`0` open file descriptors) until single-pass muxing.
@@ -156,8 +156,8 @@ pub enum DubMode {
      6. **Track Anchoring & Flags:** Anchor all dub/sub tracks to `Track-0` effective post-`elst` PTS. Set `FlagDefault=1` on **at most 1** audio track (Original by default, or `--default-audio`). Set `LanguageBCP47` + legacy `Language` + clear `TrackName` (`"Bengali (AI Dub)"` vs `"English (Original)"`).
      7. **SeekHead & Cues:** Reserve `SeekHead` with `Void` padding at Segment start, write `Cues` at every video keyframe (handling HEVC open-GOP `CRA`/`RASL` safely), and back-patch `SeekHead`.
    - **MP4 Fast-Start & `co64`:** Place `moov` before `mdat` (two-pass reservation), upgrade `stco` -> `co64` automatically whenever file size `> 4 GiB`, preserve `tkhd` rotation matrix and `colr`/`mdcv`/`clli`/`dvcC` HDR atoms.
-   - **Atomic Output:** Write `<out>.tmp.mkv` (or `.mp4`), run mandatory `qh probe`, and rename atomically only if `qh probe` passes 100%.
-3. **Mandatory Post-Mux Self-Probe (`qh probe`):**
+   - **Atomic Output:** Write `<out>.tmp.mkv` (or `.mp4`), run mandatory `qhs probe`, and rename atomically only if `qhs probe` passes 100%.
+3. **Mandatory Post-Mux Self-Probe (`qhs probe`):**
    - Completes in **`<= 500 ms`** on a 2.5h 251-track MKV (scanning headers, `Cues`/`moov`, and head/tail 250 ms decode windows).
    - Verifies: exact `TrackEntry` count, unique `TrackNumber`s, `0` `i16` Cluster overflows, monotonic PTS, head/tail sync drift **`<= 40 ms`**, `FlagDefault=1` on `<= 1` audio track, valid `LanguageBCP47`, `0` `NaN`/`Inf` in decoded probe windows, `co64` when `> 4 GiB`, and **`CodecPrivate` non-empty strictly on codecs mandating it** (`avcC`, `hvcC`, `av1C`, `OpusHead`, `AudioSpecificConfig`, `Vorbis`, `FLAC`, `S_TEXT/ASS` — `99.6%` `choice`).
 
@@ -165,6 +165,6 @@ pub enum DubMode {
 
 ## 7. Crash-Resume WAL & Security Rules
 
-- **Isolated `wal.jsonl`:** `sub` and `dub` write isolated `wal.jsonl` files under `~/.cache/qirahub/jobs/<blake3>/{sub,dub}/` protected by advisory `job.lock`.
+- **Isolated `wal.jsonl`:** `sub` and `dub` write isolated `wal.jsonl` files under `~/.cache/qhs/jobs/<blake3>/{sub,dub}/` protected by advisory `job.lock`.
 - **Torn-Line Safe Replay:** On `--resume`, replay ONLY `\n`-terminated complete JSON lines and safely truncate any incomplete torn tail line. Segment outputs are written atomically via `.tmp` + `rename`.
 - **Preflight & Cleanup:** Verify free disk space `>= 2.5x` estimated output + stems before starting; clean temp directories on success unless `--keep-temp` is passed.

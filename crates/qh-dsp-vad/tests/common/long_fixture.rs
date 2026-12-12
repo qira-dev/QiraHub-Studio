@@ -212,7 +212,7 @@ fn build(dir: &Path) -> Fixture {
     let mp4 = dir.join("twoh30_av.mp4");
     let partial = dir.join("twoh30_av.part.mp4");
     let truth = dir.join("twoh30_av.truth");
-    let mut truth_text = format!("qhsub-long-truth 1\nseconds {SECONDS}\n");
+    let mut truth_text = format!("qhs-long-truth 1\nseconds {SECONDS}\n");
     for (start, end) in &runs {
         truth_text.push_str(&format!("run {start} {end}\n"));
     }
@@ -293,11 +293,7 @@ pub fn ensure(dir: &Path) -> Fixture {
     if mp4.is_file() && truth.is_file() {
         let text = fs::read_to_string(&truth).expect("read the truth list");
         let mut lines = text.lines();
-        assert_eq!(
-            lines.next(),
-            Some("qhsub-long-truth 1"),
-            "unknown truth file"
-        );
+        assert_eq!(lines.next(), Some("qhs-long-truth 1"), "unknown truth file");
         let runs = lines
             .filter_map(|line| {
                 let mut fields = line.split_whitespace();

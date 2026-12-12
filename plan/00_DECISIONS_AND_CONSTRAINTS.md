@@ -26,8 +26,8 @@ All 17 core engine decisions below (plus 22 MCP/Agent decisions in `plan/07_MCP_
 
 ### Round 3 — Edge Cases, Safety & Verification (7/7)
 11. **Noise & Hallucination Guard (`99.63%`):** `dsp_highpass_plus_no_speech_entropy_loop_guard` — Pure-Rust `80 Hz` high-pass + RMS AGC + `no_speech_prob` + `compression_ratio` + N-gram repetition loop killer with temperature fallback.
-12. **2.5h Crash-Resume Checkpointing (`99.84%`):** `per_chunk_atomic_wal_checkpoint` — Content-hash keyed atomic JSONL/WAL checkpoints per VAD chunk in XDG cache dir (`~/.cache/qhsub/jobs/<blake3>/`), skipping completed chunks cleanly on resume.
-13. **Model Weight Distribution (`99.86%`):** `auto_fetch_sha256_verified_plus_offline_path` — Tiny compiled binary; auto-download SHA256-verified GGUF weights + tokenizers with HTTP Range resume to `~/.local/share/qhsub/models/` on first run, plus `--model-dir` offline override.
+12. **2.5h Crash-Resume Checkpointing (`99.84%`):** `per_chunk_atomic_wal_checkpoint` — Content-hash keyed atomic JSONL/WAL checkpoints per VAD chunk in XDG cache dir (`~/.cache/qhs/jobs/<blake3>/`), skipping completed chunks cleanly on resume.
+13. **Model Weight Distribution (`99.86%`):** `auto_fetch_sha256_verified_plus_offline_path` — Tiny compiled binary; auto-download SHA256-verified GGUF weights + tokenizers with HTTP Range resume to `~/.local/share/qhs/models/` on first run, plus `--model-dir` offline override.
 14. **SIMD Runtime Dispatch (`99.94%`):** `runtime_cpuid_dispatch_with_scalar_fallback` — One universal binary dispatching `AVX-512` -> `AVX2+FMA` -> `ARM64 NEON` -> portable Rust scalar fallback at startup.
 15. **Multilingual Script & RTL Safety (`99.82%`):** `nfc_bidi_aware_grapheme_wrapping` — UTF-8 NFC normalization, grapheme-cluster-aware CPS/line-width wrapping (CJK `2x` width, zero broken Indic/Bengali conjuncts), and BiDi/RTL punctuation preservation.
 16. **Subtitle Output Formats (`99.90%`):** `srt_vtt_ass_dual_and_json` — `.srt`, `.vtt`, styled `.ass` (with RTL/Indic script font-safe styling), `--dual` (stacked bilingual original + target), and `.json` (full word-level timestamps & telemetry).

@@ -1,4 +1,4 @@
-//! `core::arch::asm!` hot math kernels for `qhsub` (`plan/02`).
+//! `core::arch::asm!` hot math kernels for `qhs` (`plan/02`).
 //!
 //! One universal binary: `AVX-512` → `AVX2+FMA` → `ARM64 NEON` → portable
 //! scalar, selected once by CPUID into [`dispatch()`].

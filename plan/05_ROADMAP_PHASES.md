@@ -60,12 +60,12 @@ Execute **strictly one Phase at a time**, in order. Do not begin Phase `N+1` unt
 ## Phase 6 — Model Manager, First-Class MCP + Skill/Plugin/Hooks & 2.5h Stress Test (`qh-cli`)
 - **Deliverables:**
   - Model auto-fetcher with SHA256 verification, HTTP `Range` resume, and `--model-dir` offline override.
-  - Full CLI (`qhsub <video> --langs ... --formats srt,vtt,ass --dual --profile fast|precision --print-caps --no-resume --overwrite`) + progress ETA.
-  - Complete MCP Server (`qhsub mcp` stdio + optional `--http 127.0.0.1:<port>` with Bearer+Origin guard) implementing `plan/07_MCP_AND_AGENT_SPEC.md`:
+  - Full CLI (`qhs <video> --langs ... --formats srt,vtt,ass --dual --profile fast|precision --print-caps --no-resume --overwrite`) + progress ETA.
+  - Complete MCP Server (`qhs mcp` stdio + optional `--http 127.0.0.1:<port>` with Bearer+Origin guard) implementing `plan/07_MCP_AND_AGENT_SPEC.md`:
     - 6 strict-schema tools (`sub_probe`, `sub_generate`, `sub_translate_srt`, `sub_status`, `sub_cancel`, `sub_models`), disk-backed FIFO queue (`max_concurrent_jobs = 1`), `<= 50ms` control-plane latency, post-gen precision audit, MCP Resources (`sub://languages`, `sub://capabilities`, `sub://jobs/{id}/summary`), and `notifications/progress`.
-    - Native Rust hooks (`qhsub hook pre|post`), `plugin/skills/qhsub/SKILL.md`, 4 slash commands (`/sub`, `/sub-dual`, `/sub-translate`, `/sub-status`), and `.claude-plugin/plugin.json`.
+    - Native Rust hooks (`qhs hook pre|post`), `plugin/skills/qhs/SKILL.md`, 4 slash commands (`/sub`, `/sub-dual`, `/sub-translate`, `/sub-status`), and `.claude-plugin/plugin.json`.
   - End-to-end **2.5-hour video** stress & kill-9 crash-resume test on `i5-6500` verifying RSS `<= 4.5 GiB` and exact resume parity.
-- **Exit Criteria:** `qhsub` completes 2.5h stress test and crash-resume cleanly with bit-identical output vs uninterrupted run; MCP control-plane latency `<= 50ms` under 100% worker load.
+- **Exit Criteria:** `qhs` completes 2.5h stress test and crash-resume cleanly with bit-identical output vs uninterrupted run; MCP control-plane latency `<= 50ms` under 100% worker load.
 
 ## Phase 7 — Golden Accuracy & Speed Gate + Release Sign-Off
 - **Deliverables:**
@@ -99,9 +99,9 @@ Execute **strictly one Phase at a time**, in order. Do not begin Phase `N+1` unt
   - Encoding: **`96 kbps` Stereo Opus VBR** default (`128 kbps` `--quality studio`) with `OpusHead` (`pre-skip=312`), `CodecDelay=6,500,000 ns`, `SeekPreRoll=80,000,000 ns`, `DiscardPadding` in `BlockGroup`; **`96–128 kbps` AAC-LC** for `.mp4`; `--sidecar-audio` (`<stem>.<bcp47>.opus`).
 - **Exit Criteria:** `0` samples `> -1.0 dBTP` on `+12 dBFS` impulse test; exact integer-sample timestamp monotonicity; `50`-track parallel batch encodes within RAM budget.
 
-## Phase 11 — 250-Track Single-Pass Muxer, `0-FD` Subtitles & `qh probe` (`qh-mux`, `qh-subtitle`, `qh-cli`)
+## Phase 11 — 250-Track Single-Pass Muxer, `0-FD` Subtitles & `qhs probe` (`qh-mux`, `qh-subtitle`, `qh-cli`)
 - **Deliverables:**
   - `qh-subtitle` upgrades: `0-FD` RAM `Vec<SubtitleCue>`, RTL-only BiDi `RLI`/`PDI` (`Arabic/Urdu/Persian/Hebrew` + `LRI`/`PDI` for embedded LTR tokens), spaceless-only `UAX #29` wrap (`CJK/Japanese/Thai/Lao/Khmer/Burmese`), `PlayResX/Y` DAR match, `\an2`/`\an8` collision shift, `S_TEXT/ASS` vs `S_TEXT/UTF8` `CodecPrivate` distinction, original font `Attachments` pass-through.
   - `qh-mux` (`oxideav-mkv` + fast-start `co64` MP4): single-pass zero-video-reencode muxer for `1` video + `50` dubs + `200` subs + untouched originals; `TimecodeScale = 100,000 ns` (`0.1 ms`); `Cluster` split at **`delta_ticks > 30_000` ticks (`3,000 ms`)** (`i16` guard); 2-byte VINT `TrackNumber` (`127..251+`); `BlockGroup + BlockDuration` for subs; sparse-cluster interleaving; `Cues` + back-patched `SeekHead`; `Track-0` post-`elst` PTS anchor; `FlagDefault=1` on at most 1 audio track; `MOV+VP9` -> `.mkv` warn/redirect; atomic `.tmp` rename.
-  - Mandatory automatic `qh probe` post-mux verification (`<= 500 ms` on 2.5h 250-track MKV) + standalone `qh probe --json` + unified `qh sub|dub|both|mux|probe` CLI.
+  - Mandatory automatic `qhs probe` post-mux verification (`<= 500 ms` on 2.5h 250-track MKV) + standalone `qhs probe --json` + unified `qhs sub|dub|both|mux|probe` CLI.
 - **Exit Criteria:** Synthesizes & probes a 251-track MKV (`<= 2.0 GiB` RAM, `<= 40 ms` container sync drift, `0` `i16` overflows, `0` fuzzed-packet panics); all Section 5 gates in `06_VERIFICATION_AND_BENCHMARKS.md` are **GREEN**.

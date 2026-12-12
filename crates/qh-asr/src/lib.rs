@@ -1,4 +1,4 @@
-//! The Whisper transcription engine of `qhsub`.
+//! The Whisper transcription engine of `qhs`.
 //!
 //! A pure-Rust GGUF v3 `mmap` loader, the `whisper-large-v3-turbo` (or
 //! `whisper-small`) encoder and KV-cached decoder, per-chunk language

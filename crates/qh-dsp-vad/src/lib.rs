@@ -1,4 +1,4 @@
-//! DSP pre-conditioning and the VAD splitter of `qhsub`.
+//! DSP pre-conditioning and the VAD splitter of `qhs`.
 //!
 //! An `80 Hz` Butterworth high-pass, frame-level RMS AGC, and a dual-signal
 //! energy and spectral VAD that merges and splits speech into segments of at

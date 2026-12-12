@@ -30,9 +30,9 @@
 
 ## 3. Atomic WAL Crash-Resume Checkpointing (`qh-core`)
 - **Job Key:** `BLAKE3(canonical_video_size + first_64KB + last_64KB + mtime + model_id + force_lang + target_langs)`.
-- **WAL Format (`~/.cache/qhsub/jobs/<job_key>/wal.jsonl`):**
+- **WAL Format (`~/.cache/qhs/jobs/<job_key>/wal.jsonl`):**
   - Append-only newline-delimited JSON records, written via `write + flush + sync_data`:
     - `{"kind":"vad_plan","segments":[...]}`
     - `{"kind":"asr_done","seg_id":14,"segment":{...}}`
     - `{"kind":"tr_done","lang":"ben_Beng","seg_id":14,"text":"..."}`
-- **Resume Semantics:** On restart with the same video + settings, `qhsub` loads `wal.jsonl`, skips all `asr_done` and `tr_done` IDs, and resumes from the exact interrupted chunk. `--no-resume` forces a clean restart.
+- **Resume Semantics:** On restart with the same video + settings, `qhs` loads `wal.jsonl`, skips all `asr_done` and `tr_done` IDs, and resumes from the exact interrupted chunk. `--no-resume` forces a clean restart.

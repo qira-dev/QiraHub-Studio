@@ -1,4 +1,4 @@
-# PROGRESS — QiraHub-Studio (`qh` / `qhsub`)
+# PROGRESS — QiraHub-Studio (`qhs`)
 
 **Current Stage:** Phase 2 built and measured (`2026-12-12`) — all `plan/05` exit criteria met, but the 10-second gate of `plan/06` §4 is missed on this host and awaits a decision. Waiting for approval to start **Phase 3**.
 
@@ -15,7 +15,7 @@
 - [ ] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qh-dsp-vad`, `qh-dub`)
 - [ ] **Phase 9:** Config-Driven AI Dubbing (`single` / `specialist_chain`), Critic & Joint-Stereo `WSOLA` (`qh-dub`, `qh-asm-kernels`)
 - [ ] **Phase 10:** Studio Mixing, Dubbed-Dialogue Sidechain Ducking & `96/128 kbps` Opus / AAC-LC Encoding (`qh-dub`)
-- [ ] **Phase 11:** 250-Track Single-Pass Muxer (`oxideav-mkv` + `co64` MP4), `0-FD` Subtitles & `qh probe` (`qh-mux`, `qh-subtitle`, `qh-cli`)
+- [ ] **Phase 11:** 250-Track Single-Pass Muxer (`oxideav-mkv` + `co64` MP4), `0-FD` Subtitles & `qhs probe` (`qh-mux`, `qh-subtitle`, `qh-cli`)
 
 ## Verified Metrics Log
 
@@ -37,7 +37,7 @@ Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA), 15 GiB RAM — rustc/c
   (`NllbLangCode` / `Iso639_1` / `Script`), pure-Rust BLAKE3, `JobKey` (BLAKE3 job key), XDG `BaseDirs`,
   the atomic `wal.jsonl` checkpoint writer/reader, `CorePool` physical-core helper, and the pipeline
   data contracts (`SpeechSegment`, `WordSpan`, `MasterSegment`, `MasterTranscript`).
-- `qh-cli`: `qhsub` binary entry point (version + physical-core pool banner); the six remaining crates
+- `qh-cli`: `qhs` binary entry point (version + physical-core pool banner); the six remaining crates
   have manifests and documented entry modules for their phases.
 
 **Language registry notes (measured, not assumed)**

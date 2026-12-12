@@ -3,8 +3,8 @@
 All 22 MCP/Agent decisions below were verified via `decision-make-mcp` (`d1.3-ultra`, 2 rounds, `97.1%–99.92%` confidence). **MCP + CLI are first-class before any Web/Desktop UI.**
 
 ## 1. Transport & Security
-- **Primary Transport:** `qhsub mcp` (`stdio`, JSON-RPC 2.0) — default for Claude Code, OpenCode, and AntiGravity.
-- **Optional Local HTTP Transport:** `qhsub mcp --http 127.0.0.1:<port>` (Streamable HTTP/SSE).
+- **Primary Transport:** `qhs mcp` (`stdio`, JSON-RPC 2.0) — default for Claude Code, OpenCode, and AntiGravity.
+- **Optional Local HTTP Transport:** `qhs mcp --http 127.0.0.1:<port>` (Streamable HTTP/SSE).
   - MUST bind strictly to `127.0.0.1` (never `0.0.0.0`).
   - MUST enforce auto-generated CSPRNG `Authorization: Bearer <token>` + strict `Origin` header validation (DNS rebinding protection).
 - **Control-Plane Latency Guarantee:** `sub_probe`, `sub_status`, `sub_cancel`, and `sub_models` run on an isolated async control-plane thread guaranteed to respond in **`<= 50 ms`** even while 4 worker cores are at 100% load.
@@ -19,8 +19,8 @@ All 22 MCP/Agent decisions below were verified via `decision-make-mcp` (`d1.3-ul
 6. **`sub_models`**: Lists installed GGUF models, verifies SHA256 integrity, or triggers verified download/update.
 
 ## 3. Disk-Backed Job Registry & Post-Generation Audit
-- **Persistence:** Job metadata (`job.json`) + `wal.jsonl` live in `~/.cache/qhsub/jobs/<job_id>/` so MCP server restarts never lose running/completed job state.
-- **Automated Post-Gen Precision Audit:** Before `sub_status` transitions to `completed`, `qhsub` runs a `<50ms` integrity audit: monotonic timestamps, zero negative/overlapping cue durations, 100% valid UTF-8 NFC, cue-count parity across all target languages, and non-empty file verification (`audit_passed: true`).
+- **Persistence:** Job metadata (`job.json`) + `wal.jsonl` live in `~/.cache/qhs/jobs/<job_id>/` so MCP server restarts never lose running/completed job state.
+- **Automated Post-Gen Precision Audit:** Before `sub_status` transitions to `completed`, `qhs` runs a `<50ms` integrity audit: monotonic timestamps, zero negative/overlapping cue durations, 100% valid UTF-8 NFC, cue-count parity across all target languages, and non-empty file verification (`audit_passed: true`).
 
 ## 4. MCP Resources & Progress Notifications
 - **Resources:**
@@ -30,11 +30,11 @@ All 22 MCP/Agent decisions below were verified via `decision-make-mcp` (`d1.3-ul
 - **Progress:** Emit `notifications/progress` with stage name + `%` + ETA for streaming MCP clients.
 
 ## 5. Agent Skill, Plugin Bundle, Slash Commands & Native Hooks
-- **Agent Skill (`plugin/skills/qhsub/SKILL.md`):** Teaches agents exact workflow: `sub_probe` -> `sub_models` (if missing) -> `sub_generate` -> async `sub_status` polling -> spot-check via `sample_offset` -> never overwrite without user intent.
+- **Agent Skill (`plugin/skills/qhs/SKILL.md`):** Teaches agents exact workflow: `sub_probe` -> `sub_models` (if missing) -> `sub_generate` -> async `sub_status` polling -> spot-check via `sample_offset` -> never overwrite without user intent.
 - **Slash Commands / MCP Prompts (`plugin/commands/`):** 4 concise workflows: `/sub`, `/sub-dual`, `/sub-translate`, `/sub-status`.
-- **Native Rust Guard Hooks (`qhsub hook pre|post` via `plugin/hooks/hooks.json`):**
-  - Zero Python/Node runtime required; executes inside the `qhsub` binary itself.
+- **Native Rust Guard Hooks (`qhs hook pre|post` via `plugin/hooks/hooks.json`):**
+  - Zero Python/Node runtime required; executes inside the `qhs` binary itself.
   - `pre`: verifies target video path exists, disk headroom, and model availability.
   - `post`: verifies generated subtitle files are non-empty, valid NFC UTF-8, and `audit_passed: true`.
 - **Plugin Packaging (`.claude-plugin/plugin.json`):** Drop-in manifest + `mcp_config.json` snippet for Claude Code, OpenCode, and AntiGravity.
-- **Phase 11 Extension (Zero Overlap):** `qh mcp` (with `qhsub mcp` compatibility alias) preserves all 6 `sub_*` tools and `sub://` resources untouched while adding `dub_generate`, `dub_status`, and `mux_probe` tools for `QiraHub-Studio` dubbing/muxing workflows.
+- **Phase 11 Extension (Zero Overlap):** `qhs mcp` preserves all 6 `sub_*` tools and `sub://` resources untouched while adding `dub_generate`, `dub_status`, and `mux_probe` tools for `QiraHub-Studio` dubbing/muxing workflows.

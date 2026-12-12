@@ -19,13 +19,13 @@ QiraHub-Studio/
     ├── qh-translate/               # GGUF mmap loader + NLLB-200 distilled 600M INT4 + sliding context batcher (subtitles)
     ├── qh-subtitle/                # 0-FD RAM SubtitleCue, UTF-8 NFC, RTL-only BiDi, spaceless UAX#29 wrap, .srt/.vtt/.ass/--dual/.json
     ├── qh-dub/                     # Phase 8-10: BS-RoFormer 3-stem, Pyannote diarization, single/specialist_chain dubbing, mixing, Opus/AAC
-    ├── qh-mux/                     # Phase 11: Single-pass oxideav-mkv (250+ tracks, 0.1ms TimecodeScale) + fast-start co64 MP4 + qh probe
-    └── qh-cli/                     # Binary `qh` (with `qhsub` alias): `sub`, `dub`, `both`, `mux`, `probe`, `mcp`, model auto-fetcher
+    ├── qh-mux/                     # Phase 11: Single-pass oxideav-mkv (250+ tracks, 0.1ms TimecodeScale) + fast-start co64 MP4 + qhs probe
+    └── qh-cli/                     # Binary `qhs`: `sub`, `dub`, `both`, `mux`, `probe`, `mcp`, model auto-fetcher
 ```
 
 ## 2. Decoupled Dual-Engine Data Contracts (`sub` | `dub` | `both`)
 
-- **Isolation Rule:** `sub` and `dub` execute in isolated BLAKE3 `JobKey` WAL subdirectories (`~/.cache/qirahub/jobs/<blake3>/{sub,dub}/wal.jsonl`). When `qh both` runs, `qh-media` performs **one** demux/decode pass (Dual-Tap) and feeds both engines concurrently without duplicating I/O or GPU ASR work.
+- **Isolation Rule:** `sub` and `dub` execute in isolated BLAKE3 `JobKey` WAL subdirectories (`~/.cache/qhs/jobs/<blake3>/{sub,dub}/wal.jsonl`). When `qhs both` runs, `qh-media` performs **one** demux/decode pass (Dual-Tap) and feeds both engines concurrently without duplicating I/O or GPU ASR work.
 - **Input Preservation Rule:** Input media (H.264/HEVC/AV1/VP9 in MP4/MKV/WebM/MOV) is 100% read-only; zero video re-encode; all original audio, subtitle, chapter, and ASS font attachment tracks are preserved untouched by default (`--keep-original` defaults `true`).
 
 ```text
@@ -43,8 +43,8 @@ QiraHub-Studio/
                               ──► Streaming Mix (-16 LUFS, -1.0 dBTP) -> 96/128 kbps Opus (MKV) | AAC-LC (MP4)
                                     │
                                     ▼
-                        (qh-mux: single-pass oxideav-mkv / co64 MP4 + mandatory qh probe)
-                        Output: <stem>.{subbed,dubbed,qirahub}.mkv (or .mp4 / --sidecar-audio)
+                        (qh-mux: single-pass oxideav-mkv / co64 MP4 + mandatory qhs probe)
+                        Output: <stem>.{subbed,dubbed,qhs}.mkv (or .mp4 / --sidecar-audio)
 ```
 
 ## 3. Memory Budget (2.5-Hour Video on 15 GiB Host)
@@ -59,9 +59,9 @@ QiraHub-Studio/
 
 ## 4. Model Manifest & Storage Layout
 - **Cache & Data Paths (XDG):**
-  - Phases 0–7 (implemented in `qh-core/src/paths.rs`): `$XDG_DATA_HOME/qhsub/models/` and `$XDG_CACHE_HOME/qhsub/jobs/<blake3>/wal.jsonl`.
-  - Phase 8+ (`QiraHub-Studio` unification): `$XDG_DATA_HOME/qirahub/models/` (with read-fallback to `qhsub/models/` so existing GGUF weights are reused) and `$XDG_CACHE_HOME/qirahub/jobs/<blake3_input_plus_config>/{sub,dub}/wal.jsonl`.
-  - Binary entry points in `qh-cli/Cargo.toml`: `qh` (primary in Phase 11) alongside `qhsub` (Phases 0–7 compatibility alias).
+  - Models: `$XDG_DATA_HOME/qhs/models/` (default `~/.local/share/qhs/models/`)
+  - Checkpoints: `$XDG_CACHE_HOME/qhs/jobs/<blake3_input_plus_config>/{sub,dub}/wal.jsonl` (Phases 0–7 `sub` WAL lives cleanly under `<blake3>/wal.jsonl` or `sub/wal.jsonl`)
+  - Binary entry point in `qh-cli/Cargo.toml`: `qhs` (`qhs sub`, `qhs dub`, `qhs both`, `qhs mux`, `qhs probe`, `qhs mcp`).
 - **Pinned Default Subtitle Models (GGUF v3):**
   - **ASR (Precision / Fast):** `whisper-large-v3-turbo` (`Q8_0` ~874 MiB / `Q4_K_M` ~520 MiB) | `whisper-small` (`Q8_0` ~265 MiB)
   - **Translation (200 Languages):** `nllb-200-distilled-600M` (`Q4_K_M` ~410 MiB)

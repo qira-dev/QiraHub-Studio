@@ -169,7 +169,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// A program name that cannot exist on any sane `PATH`.
-    const MISSING: &str = "qhsub-no-such-ffmpeg-7f3a";
+    const MISSING: &str = "qhs-no-such-ffmpeg-7f3a";
 
     /// A uniquely named directory that is removed when dropped.
     struct TempDir {
@@ -180,8 +180,7 @@ mod tests {
         fn new(tag: &str) -> Self {
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("qhsub-{tag}-{}-{id}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("qhs-{tag}-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             Self { path }
         }

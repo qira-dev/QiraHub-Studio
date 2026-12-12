@@ -1,4 +1,4 @@
-//! Foundation shared by every crate of the `qhsub` engine.
+//! Foundation shared by every crate of the `qhs` engine.
 //!
 //! * [`error`] — the error taxonomy every stage reports through.
 //! * [`profile`] — the [`EngineProfile`] precision/speed trade-off.
@@ -7,7 +7,7 @@
 //! * [`blake3`] — the pure-Rust BLAKE3 hasher used for job keys.
 //! * [`job`] — the BLAKE3 [`JobKey`](job::JobKey) that names a job's checkpoint
 //!   directory.
-//! * [`paths`] — the XDG directories `qhsub` stores its state in.
+//! * [`paths`] — the XDG directories `qhs` stores its state in.
 //! * [`wal`] — the append-only `wal.jsonl` checkpoint log.
 //! * [`contracts`] — the data types exchanged between the pipeline stages.
 //! * [`threading`] — the physical-core worker pool helper.
@@ -52,7 +52,7 @@ pub(crate) mod test_support {
             let base = std::env::temp_dir();
             loop {
                 let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-                let path = base.join(format!("qhsub-{tag}-{}-{id}", std::process::id()));
+                let path = base.join(format!("qhs-{tag}-{}-{id}", std::process::id()));
                 match std::fs::create_dir(&path) {
                     Ok(()) => return Self { path },
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

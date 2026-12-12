@@ -1,8 +1,8 @@
-//! Filesystem locations of `qhsub` state, resolved through the XDG base directories.
+//! Filesystem locations of `qhs` state, resolved through the XDG base directories.
 //!
 //! Models live under the data home and job checkpoints under the cache home
-//! (`plan/01`, section 4): `$XDG_DATA_HOME/qhsub/models/` and
-//! `$XDG_CACHE_HOME/qhsub/jobs/<job key>/wal.jsonl`.
+//! (`plan/01`, section 4): `$XDG_DATA_HOME/qhs/models/` and
+//! `$XDG_CACHE_HOME/qhs/jobs/<job key>/wal.jsonl`.
 
 use std::{
     ffi::OsString,
@@ -14,7 +14,7 @@ use crate::{
     job::JobKey,
 };
 
-/// The directories `qhsub` reads and writes its state in.
+/// The directories `qhs` reads and writes its state in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BaseDirs {
     cache_home: PathBuf,
@@ -37,10 +37,10 @@ impl BaseDirs {
         &self.data_home
     }
 
-    /// The directory of one job: `<cache home>/qhsub/jobs/<job key>`.
+    /// The directory of one job: `<cache home>/qhs/jobs/<job key>`.
     pub fn job_dir(&self, key: &JobKey) -> PathBuf {
         self.cache_home
-            .join("qhsub")
+            .join("qhs")
             .join("jobs")
             .join(key.to_string())
     }
@@ -50,9 +50,9 @@ impl BaseDirs {
         self.job_dir(key).join("wal.jsonl")
     }
 
-    /// The directory model files are stored in: `<data home>/qhsub/models`.
+    /// The directory model files are stored in: `<data home>/qhs/models`.
     pub fn models_dir(&self) -> PathBuf {
-        self.data_home.join("qhsub").join("models")
+        self.data_home.join("qhs").join("models")
     }
 
     fn resolve(get: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
@@ -174,12 +174,12 @@ mod tests {
         let key: JobKey = "ab".repeat(32).parse().unwrap();
         assert_eq!(
             dirs.job_dir(&key),
-            Path::new("/home/u/.cache/qhsub/jobs").join(key.to_string())
+            Path::new("/home/u/.cache/qhs/jobs").join(key.to_string())
         );
         assert_eq!(dirs.wal_path(&key), dirs.job_dir(&key).join("wal.jsonl"));
         assert_eq!(
             dirs.models_dir(),
-            Path::new("/home/u/.local/share/qhsub/models")
+            Path::new("/home/u/.local/share/qhs/models")
         );
     }
 }

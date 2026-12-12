@@ -41,6 +41,6 @@ No phase or final release is marked complete until every quantitative gate below
 | **Audio Bitrate Floor** | MKV Opus VBR (`standard` / `studio`) & MP4 AAC-LC | **`96 kbps`** default / **`128 kbps`** studio (never `64 kbps` with BGM+SFX) |
 | **Container A/V Sync & `elst` Anchor** | 2.5h VFR + multi-`elst` + `ctts` v1 test fixture | **Container/head-tail sync drift `<= 40 ms`** vs Track-0 post-`elst` PTS |
 | **MKV `0.1 ms` Cluster `i16` Guard** | `TimecodeScale = 100,000 ns`, `proptest` + 251-track MKV | **`delta_ticks <= 30_000` (`3,000 ms`)**, **0 `i16` relative timestamp overflows** |
-| **250-Track Muxer RAM & `qh probe`** | `1` video + `50` Opus + `200` ASS + originals | **Peak Muxer RAM `<= 2.0 GiB`**, `0-FD` RAM subs, `qh probe` **`<= 500 ms`** |
+| **250-Track Muxer RAM & `qhs probe`** | `1` video + `50` Opus + `200` ASS + originals | **Peak Muxer RAM `<= 2.0 GiB`**, `0-FD` RAM subs, `qhs probe` **`<= 500 ms`** |
 | **BiDi & Spaceless Subtitle Audit** | 12 script families (RTL, CJK/Thai/Khmer, Latin/Indic) | `RLI`/`PDI` on RTL-dominant only; `UAX #29` wrap on spaceless only |
 | **Demuxer Fuzz & WAL Crash-Resume** | 10,000+ mutated packets + torn last-line WAL `SIGKILL` | **0 panics**, bit-identical resume output, `0` leaked API keys in logs/WAL |

@@ -1,4 +1,4 @@
-//! The error taxonomy every stage of the `qhsub` engine reports through.
+//! The error taxonomy every stage of the `qhs` engine reports through.
 
 use std::path::PathBuf;
 
@@ -209,7 +209,7 @@ pub enum Error {
 
     /// Neither an XDG variable nor `HOME` tells the engine where to store its state.
     #[error(
-        "cannot locate the qhsub directories: `{var}` is not set and `HOME` is not an absolute path"
+        "cannot locate the qhs directories: `{var}` is not set and `HOME` is not an absolute path"
     )]
     HomeDirUnset {
         /// The XDG variable that was expected to be set.
@@ -246,8 +246,8 @@ pub enum Error {
         detail: String,
     },
 
-    /// Another running `qhsub` process is already writing this job's checkpoint log.
-    #[error("checkpoint `{path}` is being written by another running `qhsub` process")]
+    /// Another running `qhs` process is already writing this job's checkpoint log.
+    #[error("checkpoint `{path}` is being written by another running `qhs` process")]
     WalLocked {
         /// The locked checkpoint log.
         path: PathBuf,

@@ -124,7 +124,7 @@ impl WalRecord {
 ///
 /// Every record becomes one line ending in a newline, written and synced to
 /// disk before [`append`](WalWriter::append) returns. The writer holds an
-/// exclusive lock on the file, so two `qhsub` processes can never append to
+/// exclusive lock on the file, so two `qhs` processes can never append to
 /// the same job at once.
 #[derive(Debug)]
 pub struct WalWriter {

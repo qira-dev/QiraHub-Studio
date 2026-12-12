@@ -1,4 +1,4 @@
-//! The NLLB-200 translation engine of `qhsub`.
+//! The NLLB-200 translation engine of `qhs`.
 //!
 //! The distilled 600M model in `Q4_K_M`, its SentencePiece tokenizer, the
 //! 3–5 line sliding context window with `[L0..Lk]` index verification, and

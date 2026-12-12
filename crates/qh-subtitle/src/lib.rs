@@ -1,4 +1,4 @@
-//! Subtitle ergonomics, Unicode safety and format renderers of `qhsub`.
+//! Subtitle ergonomics, Unicode safety and format renderers of `qhs`.
 //!
 //! Cue segmentation from word timestamps, NFC normalization, grapheme-cluster
 //! and BiDi-safe wrapping, and the `.srt`, `.vtt`, `.ass`, `--dual` and `.json`

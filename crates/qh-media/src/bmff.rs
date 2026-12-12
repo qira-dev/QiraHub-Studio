@@ -826,7 +826,7 @@ mod tests {
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path =
-                std::env::temp_dir().join(format!("qhsub-bmff-{tag}-{}-{id}", std::process::id()));
+                std::env::temp_dir().join(format!("qhs-bmff-{tag}-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
         }

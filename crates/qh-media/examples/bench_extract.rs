@@ -24,7 +24,7 @@ fn main() {
 }
 
 fn bench_file(media: &str) {
-    let out = std::env::temp_dir().join("qhsub-bench.f32");
+    let out = std::env::temp_dir().join("qhs-bench.f32");
     let started = Instant::now();
     let pcm = extract_pcm(
         std::path::Path::new(&media),
@@ -47,7 +47,7 @@ fn bench_file(media: &str) {
 }
 
 fn bench_synthetic() {
-    let dir = std::env::temp_dir().join("qhsub-bench-synthetic");
+    let dir = std::env::temp_dir().join("qhs-bench-synthetic");
     std::fs::create_dir_all(&dir).unwrap();
     let wav = dir.join("tone.wav");
     if !wav.exists() {

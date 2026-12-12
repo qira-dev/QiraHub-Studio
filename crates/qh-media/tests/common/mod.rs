@@ -25,7 +25,7 @@ impl TempDir {
     /// Creates the directory. `tag` must be a plain file-name fragment.
     pub fn new(tag: &str) -> Self {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("qhsub-{tag}-{}-{id}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("qhs-{tag}-{}-{id}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create temp dir");
         Self { path }
     }

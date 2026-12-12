@@ -15,7 +15,7 @@
   - Anchor all newly generated tracks to **Track 0's effective post-`elst` presentation start** (supporting multi-`elst` and negative `media_time`).
   - Handle `ctts` v0 (unsigned) vs v1 (signed negative B-frame offsets), `stsz` constant-size optimization, `stsc` bounds validation, `stts` zero-duration tail sanitization, `co64` (>4 GiB), `HE-AAC/SBR` decoded-frame rate doubling, `UTF-8 BOM` metadata stripping, `64 MiB` max single-packet cap, and DRM fail-closed (`encv`/`enca`/`ContentEncAlgo`).
   - **Batched `fsync`:** Flush/sync WAL & PCM buffers at coarse stage/segment boundaries (never per audio frame, eliminating the `17–33s` NVMe `fsync` stall measured in Phase 2).
-- **Streaming Target:** Write decoded `16kHz` mono `f32` PCM into a temp cache-backed `mmap` file (`~/.cache/qirahub/jobs/<blake3>/audio.f32`) so a 2.5-hour video uses `~32 MiB` active heap instead of pinning `576 MiB`.
+- **Streaming Target:** Write decoded `16kHz` mono `f32` PCM into a temp cache-backed `mmap` file (`~/.cache/qhs/jobs/<blake3>/audio.f32`) so a 2.5-hour video uses `~32 MiB` active heap instead of pinning `576 MiB`.
 - **Rare Proprietary Codec Policy:**
   - If the audio track is `Dolby TrueHD`, `DTS-HD`, `EAC3/AC-3` (when unsupported), or encrypted DRM: emit a clear actionable error explaining the codec name, and support an explicit opt-in `--ffmpeg-fallback` flag that shells out to user-installed `ffmpeg -vn -ac 1 -ar 16000 -f f32le` if present on `$PATH`.
 

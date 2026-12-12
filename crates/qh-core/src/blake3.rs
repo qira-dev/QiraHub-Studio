@@ -1,6 +1,6 @@
 //! A portable, pure-Rust BLAKE3 implementation.
 //!
-//! `qhsub` uses it for job keys (`plan/04`, section 3), which hash at most a
+//! `qhs` uses it for job keys (`plan/04`, section 3), which hash at most a
 //! few hundred kilobytes, so the portable algorithm is enough; the optimized
 //! `core::arch::asm!` kernels of `qh-asm-kernels` are reserved for the model
 //! math. The implementation follows the BLAKE3 specification and is checked

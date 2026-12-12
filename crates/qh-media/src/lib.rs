@@ -1,4 +1,4 @@
-//! Zero-FFmpeg media extraction for `qhsub`.
+//! Zero-FFmpeg media extraction for `qhs`.
 //!
 //! This crate demuxes and decodes the audio track of a video or audio file to
 //! a `16 kHz` mono `f32` PCM stream, without decoding a single video frame.

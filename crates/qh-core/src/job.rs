@@ -20,7 +20,7 @@ const WINDOW_BYTES: u64 = 64 * 1024;
 
 /// Marks the hashed input as a job key of this input format, so that a later
 /// format change never computes a key that collides with an older checkpoint.
-const DOMAIN: &[u8] = b"qhsub/job-key/v1";
+const DOMAIN: &[u8] = b"qhs/job-key/v1";
 
 /// The media file and the settings that identify a job.
 ///
@@ -44,7 +44,7 @@ pub struct JobSpec<'a> {
 /// The key hashes the size, the first and last 64 KiB and the modification
 /// time of the media file together with the model identity, the forced source
 /// language and the target languages. It names the job directory,
-/// `<cache>/qhsub/jobs/<key>/`, so it is also the job id of the MCP server.
+/// `<cache>/qhs/jobs/<key>/`, so it is also the job id of the MCP server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct JobKey([u8; 32]);
 
@@ -397,7 +397,7 @@ mod tests {
         let job_key = key(&spec(&media, &bengali()));
         assert_eq!(
             job_key.to_hex(),
-            "84bfd1c92734c4a53f156810b8d26655dd50c94fdd68430e0b9124a5b1e78a10"
+            "f82691899172b0a37c8db0bc3846bb7a40ffdd2cf86b719cce0e23cea3477c1e"
         );
     }
 

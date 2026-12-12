@@ -1,9 +1,9 @@
-# AGENTS.md — QiraHub-Studio (`qh` / `qhsub`)
+# AGENTS.md — QiraHub-Studio (`qhs`)
 
 > **READ THIS FIRST.** Every new session or external AI agent working in `/home/km-abdullah/Work_Project/QiraHub-Studio` MUST follow this contract without shortcuts or deviations.
 
 ## 1. Mission
-Build **`QiraHub-Studio`** (CLI binary `qh`, with `qhsub` compatibility alias): a hardware-agnostic, **Zero-FFmpeg** core, ultra-fast, high-precision **Decoupled Subtitle + Emotion-Preserving AI Dubbing & 250-Track Muxer Studio** (`sub`, `dub`, `both`, `mux`, `probe`, `mcp`) capable of transcribing, translating, voice-cloning, mixing, and muxing **1 to 200+ subtitle tracks** and **1 to 50+ dubbed audio tracks** while preserving original streams untouched.
+Build **`QiraHub-Studio`** (CLI binary `qhs`): a hardware-agnostic, **Zero-FFmpeg** core, ultra-fast, high-precision **Decoupled Subtitle + Emotion-Preserving AI Dubbing & 250-Track Muxer Studio** (`sub`, `dub`, `both`, `mux`, `probe`, `mcp`) capable of transcribing, translating, voice-cloning, mixing, and muxing **1 to 200+ subtitle tracks** and **1 to 50+ dubbed audio tracks** while preserving original streams untouched.
 
 ## 2. Non-Negotiable Technical Rules
 1. **100% Pure Rust + `core::arch::asm!` Hot Kernels ONLY:**
@@ -37,5 +37,5 @@ Build **`QiraHub-Studio`** (CLI binary `qh`, with `qhsub` compatibility alias): 
 - `plan/05_ROADMAP_PHASES.md` — Sequential Phases `0`–`11` with exact deliverables and exit criteria.
 - `plan/06_VERIFICATION_AND_BENCHMARKS.md` — Golden WER, chrF++, Timestamp IoU, crash-resume, RTF, Dubbing & 250-Track Muxer gates.
 - `plan/07_MCP_AND_AGENT_SPEC.md` — First-class MCP server (6 tools, async FIFO job queue, resources, progress), `SKILL.md`, Plugin, 4 Slash Commands & native Rust Hooks.
-- `plan/08_DUBBING_AND_MUX_SPEC.md` — Phases 8–11 master spec: `CanonicalPlate`, `BS-RoFormer`, `single`/`specialist_chain`, Critic, Joint-Stereo `WSOLA`, `-16 LUFS`/`-1.0 dBTP`, `96/128 kbps` Opus/AAC, `oxideav-mkv` (`0.1 ms` `i16` Cluster tick guard, `250+` tracks), `qh probe`.
+- `plan/08_DUBBING_AND_MUX_SPEC.md` — Phases 8–11 master spec: `CanonicalPlate`, `BS-RoFormer`, `single`/`specialist_chain`, Critic, Joint-Stereo `WSOLA`, `-16 LUFS`/`-1.0 dBTP`, `96/128 kbps` Opus/AAC, `oxideav-mkv` (`0.1 ms` `i16` Cluster tick guard, `250+` tracks), `qhs probe`.
 - `plan/PROGRESS.md` — Live phase & milestone status tracker.
