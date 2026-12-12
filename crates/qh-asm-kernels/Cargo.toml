@@ -1,0 +1,10 @@
+[package]
+name = "qh-asm-kernels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "core::arch::asm! hot math kernels (quantized GEMM, FFT/Mel, softmax) of qhsub"
+
+[dependencies]
+qh-core.workspace = true

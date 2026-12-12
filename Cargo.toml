@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/qh-core",
+    "crates/qh-asm-kernels",
+    "crates/qh-media",
+    "crates/qh-dsp-vad",
+    "crates/qh-asr",
+    "crates/qh-translate",
+    "crates/qh-subtitle",
+    "crates/qh-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+qh-core = { path = "crates/qh-core" }
+qh-asm-kernels = { path = "crates/qh-asm-kernels" }
+qh-media = { path = "crates/qh-media" }
+
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+num_cpus = "1"
+
+# Pure-Rust demux + decode only: no ffmpeg-sys, no C build scripts (`plan/03`, section 1).
+symphonia = { version = "0.6.1", default-features = false, features = [
+    "aac",
+    "adpcm",
+    "alac",
+    "flac",
+    "isomp4",
+    "mkv",
+    "mp3",
+    "ogg",
+    "opt-simd",
+    "pcm",
+    "vorbis",
+    "wav",
+] }
+# Opus has no first-party Symphonia feature; this is the 100% pure-Rust decoder
+# (`plan/03`, section 1 forbids libopus / audiopus C bindings).
+symphonia-opus = "0.1.3"
+
+# Maximum-optimization release build for the engine (`plan/01`, section 1).
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

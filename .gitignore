@@ -1,0 +1,6 @@
+/target
+.video_agent/
+d2.webm
+*.tmp
+*.bak
+.DS_Store
