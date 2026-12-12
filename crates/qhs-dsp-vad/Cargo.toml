@@ -9,6 +9,7 @@ description = "80 Hz high-pass, RMS AGC and energy+spectral VAD splitter of qhs"
 [dependencies]
 qhs-core.workspace = true
 qhs-asm-kernels.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 qhs-core.workspace = true

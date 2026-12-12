@@ -8,6 +8,7 @@ members = [
     "crates/qhs-asr",
     "crates/qhs-translate",
     "crates/qhs-subtitle",
+    "crates/qhs-dub",
     "crates/qhs-cli",
 ]
 
@@ -21,6 +22,7 @@ publish = false
 qhs-core = { path = "crates/qhs-core" }
 qhs-asm-kernels = { path = "crates/qhs-asm-kernels" }
 qhs-media = { path = "crates/qhs-media" }
+qhs-dsp-vad = { path = "crates/qhs-dsp-vad" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

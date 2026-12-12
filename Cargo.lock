@@ -198,6 +198,19 @@ dependencies = [
  "qhs-asm-kernels",
  "qhs-core",
  "qhs-media",
+ "serde",
+]
+
+[[package]]
+name = "qhs-dub"
+version = "0.1.0"
+dependencies = [
+ "qhs-core",
+ "qhs-dsp-vad",
+ "qhs-media",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -16,8 +16,13 @@
 
 pub mod filter;
 pub mod plan;
+pub mod prosody;
 pub mod vad;
 
 pub use filter::{Biquad, RmsAgc};
 pub use plan::{VadConfig, plan_from_pcm_file, plan_from_samples, plan_job};
+pub use prosody::{
+    DUB_SAMPLE_RATE, ParalinguisticTag, ProsodyContour, analyze_prosody, apply_20hz_hpf,
+    extract_paralinguistic_tags, flush_subnormals,
+};
 pub use vad::{FrameFeatures, HOP, SAMPLE_RATE, Vad, WIN};

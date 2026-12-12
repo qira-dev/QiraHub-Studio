@@ -20,8 +20,10 @@ use std::f64::consts::PI;
 
 use qhs_asm_kernels::vec_dot_f32;
 
-/// Target rate of every decoded stream, in Hz.
+/// Target rate of every subtitle/ASR decoded stream, in Hz.
 pub const TARGET_RATE: u32 = 16_000;
+/// Target rate of every dubbing/mastering decoded stream, in Hz (`plan/08`, §2).
+pub const DUB_TARGET_RATE: u32 = 48_000;
 /// Maximum supported input sample rate (`384 kHz`), guarding against malformed container headers.
 pub const MAX_INPUT_RATE: u32 = 384_000;
 /// Maximum polyphase coefficient table size (`4M` floats = `16 MiB`) to prevent OOM on coprime rates.
@@ -96,7 +98,16 @@ impl Resampler {
     ///
     /// A source rate of `0` is not a rate; it is treated as a copy.
     pub fn try_new(input_rate: u32) -> std::result::Result<Self, String> {
-        if input_rate == 0 || input_rate == TARGET_RATE {
+        Self::try_new_with_target(input_rate, TARGET_RATE)
+    }
+
+    /// Builds a resampler from `input_rate` Hz to `target_rate` Hz with the `>384 kHz`
+    /// and [`MAX_COEFF_ELEMS`] OOM guard.
+    pub fn try_new_with_target(
+        input_rate: u32,
+        target_rate: u32,
+    ) -> std::result::Result<Self, String> {
+        if input_rate == 0 || target_rate == 0 || input_rate == target_rate {
             return Ok(Self {
                 inner: Inner::Identity,
             });
@@ -106,14 +117,14 @@ impl Resampler {
                 "unsupported sample rate {input_rate} Hz (exceeds {MAX_INPUT_RATE} Hz limit)"
             ));
         }
-        let g = gcd(input_rate, TARGET_RATE);
-        let up = (TARGET_RATE / g) as usize;
+        let g = gcd(input_rate, target_rate);
+        let up = (target_rate / g) as usize;
         let down = (input_rate / g) as usize;
-        let taps = taps_for(input_rate);
+        let taps = taps_for(input_rate.max(target_rate));
         let table_elems = up.saturating_mul(taps);
         if table_elems > MAX_COEFF_ELEMS {
             return Err(format!(
-                "resampler filter table for {input_rate} Hz ({up}x{taps} taps) exceeds safety cap"
+                "resampler filter table for {input_rate}->{target_rate} Hz ({up}x{taps} taps) exceeds safety cap"
             ));
         }
         Ok(Self {

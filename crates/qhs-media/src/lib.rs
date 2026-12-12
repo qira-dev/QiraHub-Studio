@@ -26,6 +26,7 @@ pub mod resampler;
 mod timeline;
 
 pub use decode::{
-    AudioTrackInfo, DecodedPcm, ExtractOptions, MediaInfo, PcmSink, extract_pcm, probe,
+    AudioTrackInfo, DecodedPcm, DualTapPcm, ExtractOptions, MediaInfo, PcmSink, extract_dual_tap,
+    extract_pcm, probe,
 };
-pub use resampler::{Resampler, TARGET_RATE};
+pub use resampler::{DUB_TARGET_RATE, Resampler, TARGET_RATE};

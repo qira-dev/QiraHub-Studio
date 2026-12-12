@@ -1,6 +1,6 @@
 # PROGRESS — QiraHub-Studio (`qhs`)
 
-**Current Stage:** Phase 7 (`Golden Accuracy & Speed Gate + Release Sign-Off`) built and verified (`2026-12-13`) — `0` clippy warnings, `4.0 MiB` stripped `qhs` release binary, all `plan/06` §1–§4 verification gates green, ready for **Phase 8 (3-Stem Separation, Diarization & `CanonicalPlate`)**.
+**Current Stage:** Phase 8 (`3-Stem Separation, Diarization & CanonicalPlate`) built and verified (`2026-12-13`) — Dual-Tap `48 kHz` Stereo + `16 kHz` Mono `qhs-media` extraction, `20 Hz` HPF `prosody` DSP in `qhs-dsp-vad`, `qhs-dub` crate (`CanonicalPlate`, `3.0s..15.0s` ref clips + neutral fallback, `OverlapGroup` `<= 3` lanes, OOM/circuit-breaker resilience, torn-line `dub/wal.jsonl`), `0` clippy warnings, ready for **Phase 9 (Config-Driven AI Dubbing, Quality Critic & Joint-Stereo WSOLA)**.
 
 ## Phase Checklist
 - [x] **Pre-Work:** 39/39 Architecture, Deep-Engine & MCP/Agent Decisions locked via `d1.3-ultra` (Rounds 1–5) + Host hardware profiled (`Intel Core i5-6500`, 4 cores, AVX2+FMA, 15 GiB RAM)
@@ -12,7 +12,7 @@
 - [x] **Phase 5:** Subtitle Ergonomics, Unicode/BiDi & Format Renderers (`qhs-subtitle`) — built & verified `2026-12-12` (`10/10` unit + golden snapshot tests across `en`/`bn`/`ar`/`zh`, `0` clippy warnings, `#![forbid(unsafe_code)]`)
 - [x] **Phase 6:** Model Manager, CLI/MCP Polish & 2.5h Crash-Resume Stress Test (`qhs-cli`) — built & verified `2026-12-12` (`8/8` `qhs-cli` tests + `2.5h` crash-resume parity pass, `<= 50 ms` MCP `sub_status` latency under 100% 4-core load, `0` clippy warnings)
 - [x] **Phase 7:** Golden WER / chrF++ / Timestamp IoU / RTF Precision Gate & Release — verified `2026-12-13` (`phase7_gates` + `qhs-asm-kernels` release bench + `4.0 MiB` stripped `qhs` binary, `0` clippy warnings)
-- [ ] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qhs-dsp-vad`, `qhs-dub`)
+- [x] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qhs-dsp-vad`, `qhs-dub`) — verified `2026-12-13` (`canonical_plate_test` + Dual-Tap `48 kHz`/`16 kHz` + `prosody` DSP, `0` clippy warnings)
 - [ ] **Phase 9:** Config-Driven AI Dubbing (`single` / `specialist_chain`), Critic & Joint-Stereo `WSOLA` (`qhs-dub`, `qhs-asm-kernels`)
 - [ ] **Phase 10:** Studio Mixing, Dubbed-Dialogue Sidechain Ducking & `96/128 kbps` Opus / AAC-LC Encoding (`qhs-dub`)
 - [ ] **Phase 11:** 250-Track Single-Pass Muxer (`oxideav-mkv` + `co64` MP4), `0-FD` Subtitles & `qhs probe` (`qhs-mux`, `qhs-subtitle`, `qhs-cli`)

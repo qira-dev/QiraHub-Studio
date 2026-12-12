@@ -28,7 +28,7 @@ use symphonia_opus::OpusDecoder;
 
 use crate::{
     bmff::{self, LeadEdit},
-    resampler::{Resampler, TARGET_RATE},
+    resampler::{DUB_TARGET_RATE, Resampler, TARGET_RATE},
     timeline::{Placement, TimelinePacker, ticks_to_frames},
 };
 
@@ -104,6 +104,30 @@ pub struct DecodedPcm {
     pub audio_track: usize,
     /// Whether the samples came from the FFmpeg fallback rather than pure Rust.
     pub used_ffmpeg: bool,
+}
+
+/// A completed Dual-Tap extraction (`16 kHz` mono + `48 kHz` stereo `f32le`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DualTapPcm {
+    /// `16 kHz` mono `f32le` stream for ASR/VAD.
+    pub mono_16k: DecodedPcm,
+    /// `48 kHz` stereo interleaved `[L, R, ...]` `f32le` stream for dubbing/mastering.
+    pub stereo_48k: DecodedPcm,
+    /// Effective post-`elst` presentation start anchor of Track 0 in nanoseconds.
+    pub track0_effective_start_ns: i64,
+    /// Total duration in nanoseconds.
+    pub video_duration_ns: u64,
+}
+
+/// Extracts both `16 kHz` mono (`mono_out_path`) and `48 kHz` stereo (`stereo_out_path`)
+/// `f32le` streams in a single demux/decode pass (`plan/08`, §1 & §3).
+pub fn extract_dual_tap(
+    media_path: &Path,
+    mono_out_path: &Path,
+    stereo_out_path: &Path,
+    options: &ExtractOptions,
+) -> Result<DualTapPcm> {
+    extract_dual_tap_pure_rust(media_path, mono_out_path, stereo_out_path, options)
 }
 
 /// Lists the audio tracks of a media file without decoding any sample.
@@ -420,6 +444,339 @@ fn extract_pure_rust(
         source_channels,
         audio_track: requested,
         used_ffmpeg: false,
+    })
+}
+
+fn split_stereo_channels(
+    samples: &[f32],
+    channels: usize,
+    left: &mut Vec<f32>,
+    right: &mut Vec<f32>,
+) {
+    left.clear();
+    right.clear();
+    match channels {
+        0 => {}
+        1 => {
+            left.extend_from_slice(samples);
+            right.extend_from_slice(samples);
+        }
+        2 => {
+            for &[l, r] in samples.as_chunks::<2>().0 {
+                left.push(l);
+                right.push(r);
+            }
+        }
+        n => {
+            for frame in samples.chunks_exact(n) {
+                // Fold multi-channel surround to balanced stereo (L/R + center/surround energy).
+                let l = frame[0];
+                let r = frame[1];
+                let extra: f32 = frame[2..].iter().sum::<f32>() / ((n - 2) as f32).max(1.0);
+                left.push(0.707 * l + 0.5 * extra);
+                right.push(0.707 * r + 0.5 * extra);
+            }
+        }
+    }
+}
+
+fn interleave_stereo(left: &[f32], right: &[f32], out: &mut Vec<f32>) {
+    out.clear();
+    for (&l, &r) in left.iter().zip(right.iter()) {
+        out.push(l);
+        out.push(r);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_dual_silence(
+    frames: u64,
+    r16: &mut Resampler,
+    r48_l: &mut Resampler,
+    r48_r: &mut Resampler,
+    sink_16: &mut PcmSink,
+    sink_48: &mut PcmSink,
+    zeros: &mut [f32; 4096],
+    buf16: &mut Vec<f32>,
+    buf48_l: &mut Vec<f32>,
+    buf48_r: &mut Vec<f32>,
+    buf48_interleaved: &mut Vec<f32>,
+) -> Result<()> {
+    let mut left = frames;
+    while left > 0 {
+        let take = left.min(zeros.len() as u64) as usize;
+        let slice = &zeros[..take];
+        r16.process(slice, buf16);
+        sink_16.write(buf16)?;
+        r48_l.process(slice, buf48_l);
+        r48_r.process(slice, buf48_r);
+        interleave_stereo(buf48_l, buf48_r, buf48_interleaved);
+        sink_48.write(buf48_interleaved)?;
+        left -= take as u64;
+    }
+    Ok(())
+}
+
+fn extract_dual_tap_pure_rust(
+    media_path: &Path,
+    mono_out_path: &Path,
+    stereo_out_path: &Path,
+    options: &ExtractOptions,
+) -> Result<DualTapPcm> {
+    let path = || media_path.to_path_buf();
+    let mut opened = open(media_path)?;
+    let requested = options.audio_track.unwrap_or(0);
+    if opened.audio.is_empty() {
+        return Err(Error::NoAudioTrack { path: path() });
+    }
+    let Some(selected) = opened.audio.get(requested) else {
+        return Err(Error::AudioTrackNotFound {
+            path: path(),
+            requested,
+            available: opened.audio.len(),
+        });
+    };
+    if selected.encrypted {
+        return Err(Error::EncryptedMedia { path: path() });
+    }
+    if !selected.supported {
+        return Err(Error::UnsupportedCodec {
+            path: path(),
+            codec: selected.codec.clone(),
+        });
+    }
+
+    let container = container_of(&*opened.format);
+    let trust_timestamps = container != bmff::Edits::ISO_BMFF;
+
+    let params = track_audio_params(&*opened.format, selected.track_id, media_path)?;
+    let source_rate = params.sample_rate.unwrap_or(TARGET_RATE);
+    let source_channels = params
+        .channels
+        .as_ref()
+        .map_or(1, |channels| channels.count());
+    let time_base = find_track(&*opened.format, selected.track_id, media_path)?.time_base;
+    let lead = Lead::from_edit(opened.edits.lead_edit(selected.track_id), source_rate);
+    let track0_effective_start_ns = if source_rate > 0 {
+        ((lead.silence as i128 * 1_000_000_000) / i128::from(source_rate)) as i64
+    } else {
+        0
+    };
+
+    let mut decoder = registry()
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
+        .map_err(|_| Error::UnsupportedCodec {
+            path: path(),
+            codec: selected.codec.clone(),
+        })?;
+
+    let mut resampler_16k =
+        Resampler::try_new_with_target(source_rate, TARGET_RATE).map_err(|detail| {
+            Error::DecodeFailed {
+                path: path(),
+                detail,
+            }
+        })?;
+    let mut resampler_48k_l = Resampler::try_new_with_target(source_rate, DUB_TARGET_RATE)
+        .map_err(|detail| Error::DecodeFailed {
+            path: path(),
+            detail,
+        })?;
+    let mut resampler_48k_r = Resampler::try_new_with_target(source_rate, DUB_TARGET_RATE)
+        .map_err(|detail| Error::DecodeFailed {
+            path: path(),
+            detail,
+        })?;
+
+    let mut sink_16k = PcmSink::create(mono_out_path)?;
+    let mut sink_48k = PcmSink::create(stereo_out_path)?;
+    let mut packer = TimelinePacker::new(source_rate);
+
+    let mut interleaved: Vec<f32> = Vec::new();
+    let mut mono: Vec<f32> = Vec::new();
+    let mut left_ch: Vec<f32> = Vec::new();
+    let mut right_ch: Vec<f32> = Vec::new();
+    let mut resampled_16: Vec<f32> = Vec::new();
+    let mut resampled_48_l: Vec<f32> = Vec::new();
+    let mut resampled_48_r: Vec<f32> = Vec::new();
+    let mut resampled_48_interleaved: Vec<f32> = Vec::new();
+    let mut zeros = [0.0f32; 4096];
+
+    let mut skip_left = lead.skip;
+    let mut cap_left = lead.cap;
+    let mut lead_in_emitted = lead.silence == 0;
+    let mut decoded_any = false;
+    let mut startup_failures = 0usize;
+    let mut first_failure: Option<&'static str> = None;
+
+    while let Some(packet) = next_packet(&mut *opened.format, media_path)? {
+        if packet.track_id != selected.track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(buf) => buf,
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(SymphoniaError::DecodeError(reason)) => {
+                if !decoded_any {
+                    startup_failures += 1;
+                    first_failure = first_failure.or(Some(reason));
+                    if startup_failures >= STARTUP_FAILURE_LIMIT {
+                        return Err(decode_failed(
+                            media_path,
+                            format!(
+                                "the first {startup_failures} packets of the {} track were \
+                                 damaged ({reason})",
+                                selected.codec,
+                            ),
+                        ));
+                    }
+                }
+                continue;
+            }
+            Err(err) => return Err(decode_failed(media_path, err.to_string())),
+        };
+        decoded_any = true;
+        decoded.copy_to_vec_interleaved::<f32>(&mut interleaved);
+
+        let channels = source_channels.max(1);
+        let frames = u64::try_from(interleaved.len() / channels).unwrap_or(u64::MAX);
+        let start = start_frames(time_base, &packet, source_rate);
+        let placement = if trust_timestamps {
+            packer.place(start, frames)
+        } else {
+            Placement::AS_IS
+        };
+        let mut drop_from_start = placement.trim;
+        if skip_left > 0 {
+            let skipped = skip_left.min(frames.saturating_sub(drop_from_start));
+            drop_from_start += skipped;
+            skip_left -= skipped;
+        }
+        let emit = match cap_left {
+            Some(left) => {
+                let emit = left.min(frames.saturating_sub(drop_from_start));
+                cap_left = Some(left - emit);
+                emit
+            }
+            None => frames.saturating_sub(drop_from_start),
+        };
+        if emit == 0 && placement.silence == 0 {
+            continue;
+        }
+        if !lead_in_emitted {
+            write_dual_silence(
+                lead.silence,
+                &mut resampler_16k,
+                &mut resampler_48k_l,
+                &mut resampler_48k_r,
+                &mut sink_16k,
+                &mut sink_48k,
+                &mut zeros,
+                &mut resampled_16,
+                &mut resampled_48_l,
+                &mut resampled_48_r,
+                &mut resampled_48_interleaved,
+            )?;
+            lead_in_emitted = true;
+        }
+        write_dual_silence(
+            placement.silence,
+            &mut resampler_16k,
+            &mut resampler_48k_l,
+            &mut resampler_48k_r,
+            &mut sink_16k,
+            &mut sink_48k,
+            &mut zeros,
+            &mut resampled_16,
+            &mut resampled_48_l,
+            &mut resampled_48_r,
+            &mut resampled_48_interleaved,
+        )?;
+        let from = usize::try_from(drop_from_start * channels as u64).unwrap_or(usize::MAX);
+        let to = usize::try_from((drop_from_start + emit) * channels as u64).unwrap_or(usize::MAX);
+        let window = &interleaved[from.min(interleaved.len())..to.min(interleaved.len())];
+
+        downmix_into(window, channels, &mut mono);
+        resampler_16k.process(&mono, &mut resampled_16);
+        sink_16k.write(&resampled_16)?;
+
+        split_stereo_channels(window, channels, &mut left_ch, &mut right_ch);
+        resampler_48k_l.process(&left_ch, &mut resampled_48_l);
+        resampler_48k_r.process(&right_ch, &mut resampled_48_r);
+        interleave_stereo(
+            &resampled_48_l,
+            &resampled_48_r,
+            &mut resampled_48_interleaved,
+        );
+        sink_48k.write(&resampled_48_interleaved)?;
+
+        if cap_left == Some(0) {
+            break;
+        }
+    }
+
+    if !decoded_any {
+        return Err(no_samples(
+            media_path,
+            match (startup_failures, first_failure) {
+                (0, _) | (_, None) => String::from("the audio track produced no samples"),
+                (failures, Some(reason)) => format!(
+                    "the audio track produced no samples; {failures} packets failed to \
+                     decode ({reason})"
+                ),
+            },
+        ));
+    }
+
+    resampler_16k.flush(&mut resampled_16);
+    sink_16k.write(&resampled_16)?;
+    resampler_48k_l.flush(&mut resampled_48_l);
+    resampler_48k_r.flush(&mut resampled_48_r);
+    interleave_stereo(
+        &resampled_48_l,
+        &resampled_48_r,
+        &mut resampled_48_interleaved,
+    );
+    sink_48k.write(&resampled_48_interleaved)?;
+
+    if sink_16k.samples() == 0 {
+        return Err(no_samples(
+            media_path,
+            "the audio track's edit list leaves no audio".to_owned(),
+        ));
+    }
+
+    let samples_16k = sink_16k.finish()?;
+    let samples_48k = sink_48k.finish()?;
+    let video_duration_ns =
+        (u128::from(samples_16k) * 1_000_000_000 / u128::from(TARGET_RATE)) as u64;
+
+    Ok(DualTapPcm {
+        mono_16k: DecodedPcm {
+            path: mono_out_path.to_path_buf(),
+            samples: samples_16k,
+            sample_rate: TARGET_RATE,
+            codec: selected.codec.clone(),
+            source_rate,
+            source_channels,
+            audio_track: requested,
+            used_ffmpeg: false,
+        },
+        stereo_48k: DecodedPcm {
+            path: stereo_out_path.to_path_buf(),
+            samples: samples_48k,
+            sample_rate: DUB_TARGET_RATE,
+            codec: selected.codec.clone(),
+            source_rate,
+            source_channels,
+            audio_track: requested,
+            used_ffmpeg: false,
+        },
+        track0_effective_start_ns,
+        video_duration_ns,
     })
 }
 
