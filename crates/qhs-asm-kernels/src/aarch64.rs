@@ -5,7 +5,7 @@
 //! `f16` scales are converted in Rust (FP16 `fcvt` is optional on v8.0).
 
 use crate::MelFilterbank;
-use crate::quants::{BlockQ4_0, BlockQ4_K, BlockQ8_0, get_scale_min_k4};
+use crate::quants::{BlockQ4_0, BlockQ4_K, BlockQ8_0, QK4_K, QK8_0, get_scale_min_k4};
 
 /// `i32` dot of 32 `i8`s.
 ///
@@ -18,19 +18,20 @@ unsafe fn dot_i8_32(a: *const i8, b: *const i8) -> i32 {
     unsafe {
         core::arch::asm!(
             "
-            ld1 {{v0.16b}}, [x0]
-            ld1 {{v1.16b}}, [x0, #16]
-            ld1 {{v2.16b}}, [x1]
-            ld1 {{v3.16b}}, [x1, #16]
+            ld1 {{v0.16b, v1.16b}}, [x0]
+            ld1 {{v2.16b, v3.16b}}, [x1]
             smull v4.8h, v0.8b, v2.8b
             smull2 v5.8h, v0.16b, v2.16b
             smull v6.8h, v1.8b, v3.8b
             smull2 v7.8h, v1.16b, v3.16b
-            saddlp v4.4s, v4.8h, v5.8h
-            saddlp v6.4s, v6.8h, v7.8h
+            saddlp v4.4s, v4.8h
+            saddlp v5.4s, v5.8h
+            add v4.4s, v4.4s, v5.4s
+            saddlp v6.4s, v6.8h
+            saddlp v7.4s, v7.8h
+            add v6.4s, v6.4s, v7.4s
             add v4.4s, v4.4s, v6.4s
-            addp v4.2s, v4.2s, v4.2s
-            addp v4.2s, v4.2s, v4.2s
+            addv s4, v4.4s
             str s4, [x2]
             ",
             in("x0") a,

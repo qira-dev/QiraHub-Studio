@@ -202,6 +202,7 @@ fn build_dispatch(caps: Capabilities) -> KernelDispatch {
     }
 }
 
+#[cfg(not(target_arch = "aarch64"))]
 fn scalar_dispatch(caps: Capabilities) -> KernelDispatch {
     KernelDispatch {
         caps,
