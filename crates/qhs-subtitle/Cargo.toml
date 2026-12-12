@@ -5,3 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "NFC, BiDi and grapheme-aware subtitle rendering for qhs"
+
+[dependencies]
+qhs-core = { workspace = true }
+qhs-translate = { path = "../qhs-translate" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+unicode-width = "0.2"
