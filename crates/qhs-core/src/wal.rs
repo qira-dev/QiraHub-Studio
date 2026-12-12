@@ -156,8 +156,9 @@ impl WalWriter {
         let newly_created = !path.exists();
         let mut file = OpenOptions::new()
             .read(true)
-            .append(true)
+            .write(true)
             .create(true)
+            .truncate(false)
             .open(path)
             .map_err(|source| Error::file_io("cannot open the checkpoint", path, source))?;
         file.try_lock().map_err(|source| match source {
@@ -175,6 +176,8 @@ impl WalWriter {
         };
         file.set_len(end)
             .map_err(|source| Error::file_io("cannot repair the checkpoint", path, source))?;
+        file.seek(SeekFrom::End(0))
+            .map_err(|source| Error::file_io("cannot seek the checkpoint", path, source))?;
         if newly_created {
             // Make the new file's directory entry durable along with its contents.
             if let Some(parent) = path.parent()

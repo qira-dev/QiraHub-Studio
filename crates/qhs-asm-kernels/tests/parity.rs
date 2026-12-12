@@ -125,12 +125,12 @@ const LEN8: [usize; 8] = [1, 7, 31, 32, 33, 255, 256, 1024];
 
 #[test]
 fn dispatch_picks_a_real_path() {
-    let c = dispatch().caps;
+    let _c = dispatch().caps;
     #[cfg(target_arch = "x86_64")]
     assert!(
-        c.has_avx2_fma(),
+        _c.has_avx2_fma(),
         "i5-6500 must select AVX2+FMA, got {:?}",
-        c.path
+        _c.path
     );
     println!("caps: {}", caps_line());
 }
