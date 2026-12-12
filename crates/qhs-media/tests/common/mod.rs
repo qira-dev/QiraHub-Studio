@@ -230,6 +230,19 @@ pub fn has_ffmpeg() -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Whether `ffmpeg` has a given audio/video encoder compiled in.
+pub fn has_encoder(name: &str) -> bool {
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(name))
+        })
+}
+
 /// Tries to build a fixture: `ffmpeg -y <args> <out>`. `false` when this
 /// FFmpeg build cannot produce it. For choosing between two fixtures.
 pub fn ffmpeg_encodes(args: &[&str], out: &Path) -> bool {

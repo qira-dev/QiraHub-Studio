@@ -459,6 +459,10 @@ fn mkv_opus_webm_opus_and_ogg_vorbis_decode() {
         ("tone.ogg", "libvorbis", "ogg", "Vorbis"),
     ];
     for (name, codec, muxer, expected) in cases {
+        if codec == "libvorbis" && !common::has_encoder("libvorbis") {
+            eprintln!("skipping {name}: ffmpeg lacks libvorbis encoder");
+            continue;
+        }
         let src = dir.path().join(name);
         encode(
             &[
@@ -688,6 +692,10 @@ fn a_tone_that_starts_at_one_second_starts_at_one_second_in_every_container() {
     ];
     let mut measured = Vec::new();
     for (name, codec, tolerance) in cases {
+        if codec.contains(&"libvorbis") && !common::has_encoder("libvorbis") {
+            eprintln!("skipping {name}: ffmpeg lacks libvorbis encoder");
+            continue;
+        }
         let src = dir.path().join(name);
         encode(&[&input[..], codec].concat(), &src);
         let out = dir.path().join(format!("{name}.f32"));
