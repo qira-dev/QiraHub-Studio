@@ -421,10 +421,11 @@ EXACT RUST FILES TO READ IN FULL (14 files · 4,892 LOC):
 - crates/qhs-cli/tests/stress_resume_test.rs (281 lines)
 
 EXACT NON-RUST & SUPPLY-CHAIN FILES TO READ IN FULL:
-- Cargo.toml & all 10 crates/*/Cargo.toml, LICENSE, AGENTS.md, README.md
+- Cargo.toml, Cargo.lock, .gitignore, all 10 crates/*/Cargo.toml, LICENSE, AGENTS.md, README.md
 - .github/workflows/ci.yml, .github/workflows/release.yml
-- plan/PROGRESS.md & plan/00..08 specs
+- plan/PROGRESS.md & plan/00..08 specs (`plan/00_DECISIONS_AND_CONSTRAINTS.md` .. `plan/08_DUBBING_AND_MUX_SPEC.md`)
 - plugin/.claude-plugin/plugin.json, plugin/mcp_config.json, plugin/hooks/hooks.json, plugin/commands/*.md, plugin/skills/qhs/SKILL.md
+- whisper_small_tokenizer_langs.json, whisper_turbo_tokenizer_langs.json
 
 ULTRA-MAXIMUM DEEP AUDIT CHECKLIST (apply strictly to the EXACT FILES listed above):
 1. `cli.rs`, `runner.rs`, `audit.rs`, `hooks.rs`:
