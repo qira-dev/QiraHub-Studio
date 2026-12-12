@@ -1,7 +1,7 @@
 # QiraHub-Studio (`qhs`)
 
 **QiraHub-Studio** is a hardware-agnostic, pure-Rust + `core::arch::asm!` **Dual-Engine Media Studio** combining:
-- **`sub` Engine (`QiraHub_SUB`):** Zero-FFmpeg, Zero-GPU offline video-to-subtitle pipeline (`Whisper large-v3-turbo` + `DTW` word alignment + `NLLB-200` 200-language batch translation + `.srt`/`.vtt`/`.ass`/`--dual`/`.json`).
+- **`sub` Engine (`qhs sub`):** Zero-FFmpeg, Zero-GPU offline video-to-subtitle pipeline (`Whisper large-v3-turbo` + `DTW` word alignment + `NLLB-200` 200-language batch translation + `.srt`/`.vtt`/`.ass`/`--dual`/`.json`).
 - **`dub` & `mux` Engines (`qh-dub`, `qh-mux`):** Emotion-preserving AI dubbing (`BS-RoFormer` 3-stem separation, `Pyannote` diarization, `CanonicalPlate`, `single`/`specialist_chain` voice cloning, joint-stereo `WSOLA`, `-16 LUFS` / `-1.0 dBTP` mastering, `96/128 kbps` Opus VBR / AAC-LC) + single-pass **250+ track** Matroska (`oxideav-mkv`) & fast-start `co64` MP4 muxer with mandatory `qhs probe` verification.
 - **`both` Mode:** Shares a single-pass Dual-Tap demux/decode (`48 kHz` Stereo + `16 kHz` Mono) with isolated `BLAKE3` `wal.jsonl` checkpoints and merges once at `qh-mux`.
 
