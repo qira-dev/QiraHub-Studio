@@ -4,18 +4,19 @@
 
 **Hardware-Agnostic, Pure-Rust + `core::arch::asm!` Dual-Engine Subtitle (202 Languages) & Emotion-Preserving AI Dubbing + 250-Track Muxer Studio**
 
-*Decodes audio in pure Rust without FFmpeg, executes quantized `Whisper` + `NLLB-200` inference via runtime-dispatched `AVX2+FMA` / `ARM64 NEON` inline assembly, builds a once-per-video `CanonicalPlate` for 3-stem separation & speaker cloning, masters mixes to EBU R128 (`-16 LUFS` / `-1.0 dBTP`), encodes pure-Rust `96/128 kbps` Opus & AAC-LC, and single-pass muxes `250+` tracks into Matroska (`oxideav-mkv`) or Fast-Start `co64` MP4 with `<= 500 ms` self-probe verification.*
+*Decodes audio in pure Rust without FFmpeg (`Symphonia` + `symphonia-opus` + ISO-BMFF `elst` timeline), executes quantized `Whisper large-v3-turbo` ASR & `NLLB-200` inference via runtime-dispatched `AVX2+FMA` / `ARM64 NEON` `core::arch::asm!` kernels, builds a once-per-video `CanonicalPlate` (`3-stem` separation, `Pyannote` diarization, `20 Hz` HPF `LUFS`/`pYIN F0`/`RT60` prosody), drives `Single` / `SpecialistChain` dubbing with a `QualityCritic` & Joint-Stereo phase-locked `WSOLA`, masters mixes to EBU R128 (`-16.0 LUFS` / `-1.0 dBTP` `4x`-oversampled lookahead), encodes pure-Rust `96/128 kbps` Opus & AAC-LC, and single-pass muxes `251+` tracks into Matroska (`oxideav-mkv`) or Fast-Start `co64` MP4 with `<= 500 ms` `qhs probe` self-verification.*
 
 [![CI](https://github.com/qira-dev/QiraHub-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/qira-dev/QiraHub-Studio/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/qira-dev/QiraHub-Studio?color=blue)](https://github.com/qira-dev/QiraHub-Studio/releases/tag/v0.1.0)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust Edition](https://img.shields.io/badge/Rust-2024_Edition_(1.100)-orange.svg)](Cargo.toml)
 [![Zero-C](https://img.shields.io/badge/Audit-Zero_C%2FC%2B%2B_%7C_Zero_FFmpeg-brightgreen.svg)](#why-qirahub-studio)
-[![SIMD](https://img.shields.io/badge/SIMD-AVX2%2BFMA_%7C_NEON_%7C_Scalar-informational.svg)](crates/qhs-asm-kernels)
-[![Languages](https://img.shields.io/badge/NLLB--200-202_Languages-teal.svg)](crates/qhs-core)
-[![Muxer](https://img.shields.io/badge/Muxer-251%2B_Tracks_MKV_%7C_co64_MP4-purple.svg)](crates/qhs-mux)
-[![MCP Server](https://img.shields.io/badge/MCP-JSON--RPC_2.0_Stdio_%26_HTTP-blueviolet.svg)](crates/qhs-cli/src/mcp.rs)
+[![SIMD](https://img.shields.io/badge/SIMD-AVX2%2BFMA_%7C_NEON_%7C_Scalar-informational.svg)](#mathematical-formulations--dsp-internals)
+[![Languages](https://img.shields.io/badge/NLLB--200-202_Languages-teal.svg)](#10-crate-workspace-architecture)
+[![Muxer](https://img.shields.io/badge/Muxer-251%2B_Tracks_MKV_%7C_co64_MP4-purple.svg)](#matroska-oxideav-mkv--co64-mp4-byte-invariants)
+[![MCP Server](https://img.shields.io/badge/MCP-JSON--RPC_2.0_Stdio_%26_HTTP-blueviolet.svg)](#model-context-protocol-qhs-mcp)
 
-[**System Architecture**](#system-architecture) · [**Dual-Engine Flows**](#dual-engine-flows-sub-vs-dub) · [**10-Crate Workspace**](#10-crate-workspace-architecture) · [**Verified Benchmarks**](#verified-performance--precision-benchmarks) · [**Quickstart**](#quickstart) · [**CLI & MCP**](#cli-command-reference) · [**Specifications (`plan/`)**](#specification--roadmap-index)
+[**System Architecture**](#system-architecture) · [**Dual-Engine Flows**](#dual-engine-flows-sub-vs-dub) · [**Mathematical & DSP Internals**](#mathematical-formulations--dsp-internals) · [**Muxer Byte Invariants**](#matroska-oxideav-mkv--co64-mp4-byte-invariants) · [**10-Crate Workspace**](#10-crate-workspace-architecture) · [**Benchmarks & Gates**](#verified-performance--precision-benchmarks) · [**CLI & MCP**](#cli-command-reference) · [**Specifications (`plan/`)**](#specification--roadmap-index)
 
 </div>
 
@@ -23,15 +24,19 @@
 
 ## Why QiraHub-Studio?
 
-Conventional media localization pipelines glue together Python scripts, `FFmpeg` subprocesses, and C/C++ bindings (`whisper-rs`, `audiopus`, `libass`), causing fragile cross-OS builds, duplicate ASR/separation work per target language, memory spikes on 2.5-hour films, and silent sync drift or `i16` Matroska timestamp overflows at high track counts.
+Conventional media localization stacks glue together Python orchestration, `FFmpeg` child processes, and fragile C/C++ FFI bindings (`whisper-rs`, `audiopus`, `libass`, `ffmpeg-sys`). That architecture fails in four predictable ways:
 
-**QiraHub-Studio (`qhs`)** replaces the entire stack with a single **4.0 MiB** pure-Rust + `core::arch::asm!` binary:
+1. **Duplicate Work Per Language:** Running VAD, ASR, or 3-stem separation separately for each target language scales cost linearly $O(L \cdot T)$ instead of $O(1 \cdot T + L \cdot \text{fanout})$.
+2. **Cross-OS Build & Memory Fragility:** C/C++ toolchains break musl static builds and Windows/macOS cross-compilation, while naive file-per-track subtitle pipelines exhaust OS file descriptors (`EMFILE`) and RAM at `200+` tracks.
+3. **Matroska `i16` Cluster & VINT Traps:** Standard muxers overflow signed `i16` block relative timestamps when `TimecodeScale = 100_000 ns` (`0.1 ms` resolution) if clusters span `> 3.276 s`, or fail on 2-byte VINT `TrackNumber`s (`127+`).
+4. **Audio-Engineering & Sync Failures:** Naive time-stretching breaks stereo phase (`L/R` comb filtering), breath noise falsely ducks background music, and un-oversampled limiters let inter-sample peaks clip past `-1.0 dBTP`.
 
-- **100% Pure Rust + `core::arch::asm!` Hot Kernels (Zero-C Audit):** Zero C/C++ sources, zero `cc`, `cmake`, `bindgen`, or `*-sys` bindings. Compiles identically across **Linux (`x86_64` / `aarch64` NEON / `musl` static)**, **macOS (Apple Silicon)**, and **Windows (`x86_64`)**.
-- **Zero-Video-Frame-Decode (`--keep-original`):** Never decodes or re-encodes video frames (`H.264`, `HEVC`, `AV1`, `VP9`). Extracts audio once in pure Rust (`Symphonia` + `symphonia-opus`) with ISO-BMFF `elst` priming & timeline placement.
-- **`1x` Master Pass -> `N`-Language Fan-Out:** Never repeats VAD, ASR, or 3-stem separation per language. Runs `1x` Master ASR / `CanonicalPlate` and fans out cleanly across **202** subtitle languages and **50+** dubbed audio tracks.
-- **Decoupled Dual-Engine Architecture (`sub` | `dub` | `both`):** The **Subtitle Engine** (`sub`) stays strictly **Zero-GPU** (`16 kHz` Mono tap), while the **AI Dubbing Engine** (`dub`) is **Hardware-Agnostic** (`48 kHz` Stereo + `16 kHz` Mono Dual-Tap) with isolated `BLAKE3` `wal.jsonl` crash-resume logs (`{sub,dub}/wal.jsonl`).
-- **250+ Track Single-Pass Muxer & `<= 500 ms` `qhs probe`:** Keeps all `200+` subtitle tracks in RAM (`0` open FDs), splits Matroska `Cluster`s safely at `delta_ticks > 30_000` (`0.1 ms` scale, preventing `i16` overflow), uses 2-byte VINT `TrackNumber`s for tracks `127+`, supports Fast-Start `co64` MP4 (`> 4 GiB`), and validates every muxed file before atomic rename.
+**QiraHub-Studio (`qhs`)** solves all four inside a single **4.0 MiB** stripped pure-Rust + `core::arch::asm!` binary:
+
+- **100% Pure Rust + `core::arch::asm!` Hot Kernels (Zero-C Audit):** Zero C/C++ source files, zero `cc`, `cmake`, `bindgen`, or `*-sys` crates. Verified across **Linux (`x86_64` / `aarch64` NEON / `musl` static)**, **macOS (Apple Silicon)**, and **Windows (`x86_64`)**.
+- **Decoupled Dual-Engine Contract (`sub` | `dub` | `both`):** `qhs sub` is strictly **Zero-GPU** (`16 kHz` Mono tap), while `qhs dub` is **Hardware-Agnostic** (`48 kHz` Stereo + `16 kHz` Mono Dual-Tap) with isolated `BLAKE3` `wal.jsonl` logs (`{sub,dub}/wal.jsonl`).
+- **`1x` Master Pass -> `N`-Language Fan-Out:** Builds one immutable `Arc<CanonicalPlate>` (or `MasterTranscript`) per video, fanning out across **202** subtitle languages and **50+** dubbed audio tracks with zero duplicate ASR or stem separation.
+- **Zero-Video-Frame-Decode (`--keep-original`):** Never decodes or re-encodes video streams (`H.264`, `HEVC`, `AV1`, `VP9`), preserving chapters, rotation matrices, HDR atoms (`colr`/`mdcv`/`clli`/`dvcC`), and ASS `TTF`/`OTF` font attachments bit-for-bit.
 
 ---
 
@@ -40,20 +45,20 @@ Conventional media localization pipelines glue together Python scripts, `FFmpeg`
 ```mermaid
 flowchart TD
     subgraph Surfaces["Access Surfaces (qhs Binary · 4.0 MiB Stripped)"]
-        CLI["CLI & Automation\nqhs sub · translate · probe · models"]
+        CLI["CLI & Merge Gate\nqhs sub · translate · probe · models"]
         MCP["First-Class MCP Server\nqhs mcp (JSON-RPC 2.0 Stdio & HTTP)"]
         EXT["Agent Ecosystem\nSKILL.md · Slash Commands · Hooks"]
     end
 
-    subgraph Shared["Shared Zero-FFmpeg Ingestion & SIMD Core"]
-        MED["qhs-media (Pure-Rust Dual-Tap)\n16 kHz Mono + 48 kHz Stereo · BMFF elst"]
-        ASM["qhs-asm-kernels (core::arch::asm!)\nQ8_0 / Q4_0 / Q4_K GEMM · FFT · Mel · Dispatch"]
+    subgraph Shared["Shared Zero-FFmpeg Ingestion, SIMD & DSP Core"]
+        MED["qhs-media (Pure-Rust Dual-Tap)\nSymphonia + BMFF elst · 16k Mono + 48k Stereo"]
+        ASM["qhs-asm-kernels (core::arch::asm!)\nQ8_0 / Q4_0 / Q4_K GEMM · 512-pt FFT · Mel"]
         DSP["qhs-dsp-vad (DSP & Dual-Signal VAD)\n80Hz/20Hz HPF · LUFS · pYIN F0 · RT60 · WSOLA"]
-        WAL[("BLAKE3 JobKey & Crash-Resume WAL\nIsolated {sub,dub}/wal.jsonl")]
+        WAL[("BLAKE3 JobKey & Torn-Line-Safe WAL\nIsolated {sub,dub}/wal.jsonl")]
     end
 
     subgraph EngineSub["Engine 1: Subtitle Pipeline (sub · Strictly Zero-GPU)"]
-        ASR["qhs-asr (Whisper large-v3-turbo)\nGGUF INT8/INT4 · DTW Alignment · Anti-Hallucination"]
+        ASR["qhs-asr (Whisper large-v3-turbo)\nGGUF INT8/INT4 · DTW Alignment · 5-Layer Guard"]
         TR["qhs-translate (NLLB-200 600M)\n202 Languages · 3-5 Line Sliding Window"]
         SUB["qhs-subtitle (0-FD RAM Ergonomics)\nNFC · RTL-Only BiDi · Spaceless CJK/Thai Wrap"]
     end
@@ -81,7 +86,7 @@ flowchart TD
 
 ### Dual-Engine Flows (`sub` vs `dub`)
 
-Because **Subtitling** and **AI Dubbing** have fundamentally different latency, hardware, and audio-engineering invariants, `qhs` runs them as two decoupled flows that share a single `qhs-media` pass and converge only at `qhs-mux`:
+`sub` and `dub` operate as strictly decoupled pipelines above `qhs-core` / `qhs-media` / `qhs-dsp-vad`. In `qhs both` mode, they share **one** `qhs-media` Dual-Tap decode pass and **one** `qhs-asr` pass, persist to isolated WAL subdirectories, and merge once inside `qhs-mux`:
 
 ```mermaid
 flowchart LR
@@ -90,8 +95,8 @@ flowchart LR
     subgraph Flow1["Flow A — Subtitle Engine (qhs sub · Zero-GPU)"]
         direction LR
         S1["16 kHz Mono PCM\nPeak Heap <= 7.4 MiB"] --> S2["Dual-Signal VAD\n<= 28s Valley Cuts"]
-        S2 --> S3["Whisper ASR + DTW\n0 Hallucination Guard"]
-        S3 --> S4["NLLB-200 Batch\n202 Languages"]
+        S2 --> S3["Whisper ASR + DTW\n5-Layer Hallucination Guard"]
+        S3 --> S4["NLLB-200 Batch\n202 FLORES-200 Tags"]
         S4 --> S5["0-FD RAM Cues\nSRT / VTT / ASS / JSON"]
     end
 
@@ -108,6 +113,89 @@ flowchart LR
     S5 -->|"qhs both / mux"| MUXOUT["qhs-mux (Single-Pass 251+ Tracks)\nMKV / co64 MP4 -> qhs probe"]
     D5 -->|"qhs both / mux"| MUXOUT
 ```
+
+### Closed-Loop Dubbing, Critic & `WSOLA` Protocol (`SpecialistChain`)
+
+```mermaid
+sequenceDiagram
+    participant PLT as CanonicalPlate (Arc)
+    participant TRN as Translator (Max 2 Condense)
+    participant TTS as Expressive Voice Actor (BLAKE3 Seed)
+    participant CRT as QualityCritic (Max 3 Retry)
+    participant WSL as Joint-Stereo WSOLA
+    participant MIX as 1s Mixer + EBU R128 + qhs-mux
+
+    PLT->>TRN: Segment text + duration budget + speaking rate (sps)
+    loop Attempt 1..=3
+        TRN-->>TTS: Condensed target text + adapter-driven normalization
+        TTS->>CRT: Synthesized 48 kHz Stereo PCM (deterministic BLAKE3 seed)
+        CRT->>CRT: Check LID (skip <=2w / <=600ms) · Source Leakage · Cosine >= 0.72 · Peak < -0.1 dBFS
+        alt Critic Rejects & Retries < 3
+            CRT-->>TRN: Feedback -> adjust seed / condense
+        else Critic Passes or Best-Attempt Fallback
+            CRT->>WSL: Trim >80ms edge silence + compute clamped ratio [0.85x, 1.18x]
+        end
+    end
+    WSL->>MIX: Mono-summed lag applied identically to L/R (L/R > 0.99, COLAx)
+    MIX->>MIX: -15dB Sidechain (no breath trigger) -> -16 LUFS / -1dBTP -> Opus/AAC -> qhs probe (<= 500ms)
+```
+
+---
+
+## Mathematical Formulations & DSP Internals
+
+### 1. Polyphase Kaiser-Windowed Sinc Resampler & `> 384 kHz` OOM Guard (`qhs-media`)
+
+To map arbitrary container sample rates $f_{\text{in}}$ cleanly to `16 kHz` Mono (ASR) and `48 kHz` Stereo (Dubbing) in a single pass with bit-identical streaming across packet boundaries:
+
+$$L = \frac{f_{\text{out}}}{\gcd(f_{\text{in}}, f_{\text{out}})}, \qquad M = \frac{f_{\text{in}}}{\gcd(f_{\text{in}}, f_{\text{out}})}, \qquad N_{\text{taps}}(f_{\text{in}}) = \text{even\_clamp}\!\left(\lceil 2.7\text{ ms} \cdot f_{\text{in}} \rceil, 32, 512\right)$$
+
+Each polyphase branch $p \in [0, L)$ is normalized to unity DC gain $\sum_{k=0}^{N_{\text{taps}}-1} h_p[k] = 1$ using a Kaiser window ($\beta = 6.0$) and evaluated via the `core::arch::asm!` 4-accumulator `AVX2+FMA` `vec_dot_f32` kernel. Containers declaring malformed coprime rates (`f_in > 384 kHz` or `L * N_taps > MAX_FILTER_COEFFS`) fail closed before allocation.
+
+### 2. Quantized `core::arch::asm!` Kernels & Runtime CPUID Dispatch (`qhs-asm-kernels`)
+
+Every hot matrix-vector and matrix-matrix multiply operates directly on quantized GGUF blocks without materializing full `f32` weight matrices:
+
+- **`BlockQ8_0` (`34` bytes / `32` weights):** $y = \sum_b (d_b^{(x)} \cdot d_b^{(w)}) \sum_{i=0}^{31} q_{b,i}^{(x)} \cdot q_{b,i}^{(w)}$ accumulated in `i32` via `vpmaddubsw` + `vpmaddwd` (`AVX2`) or `sdot` / widening multiply (`NEON`), bit-exact against scalar `i32` and within `<= 1e-4` relative error vs `f64` dequantization.
+- **`BlockQ4_0` (`18` bytes / `32` 4-bit weights)** & **`BlockQ4_K` (`144` bytes / `256` weights, 6-bit hierarchical scales/mins):** `1x4` register-tiled cache-blocked GEMM with subnormal float flushing (`|x| < 10^{-30} \to 0.0`) to eliminate x86/ARM denormal stalls.
+
+### 3. Dynamic Time Warping (DTW) Word Alignment & Anti-Hallucination (`qhs-asr`)
+
+Whisper encoder-decoder cross-attention weights across alignment heads are median-filtered and aligned onto `WordSpan`s via bounded monotonic DTW with chunk-duration clamping ($t_{\text{end}} \le t_{\text{chunk\_end}}$):
+
+$$D[i, j] = \left(1 - \bar{A}[i, j]\right) + \min\!\Big(D[i-1, j],\; D[i, j-1],\; D[i-1, j-1]\Big)$$
+
+Hallucinations during silence, music, or repetitive loops are suppressed via 5 deterministic gates: (1) dual-signal VAD pre-gating, (2) elevated `no_speech_prob` suppression, (3) gzip/LZ compression-ratio ceiling, (4) $n$-gram repetition loop detector, and (5) known-hallucination phrase blacklist gated on elevated `no_speech_prob`.
+
+### 4. Dual-Signal VAD, `20 Hz` HPF & `pYIN` Prosody Contour (`qhs-dsp-vad`)
+
+- **Dual-Signal VAD (`10 ms` hops):** Computes a running `1.5 s` noise floor $+ 3\text{ dB}$; triggers speech when frame energy is $+8\text{ dB}$ above floor OR harmonicity exceeds $+2\text{ dB}$ above the recent mean, smoothed by a `3-of-5` majority vote, `< 400 ms` gap merge, `< 100 ms` burst drop, `200/300 ms` asymmetric padding, and lowest-energy valley splitting at `20–28 s`.
+- **Prosody Extraction:** Preceded by a `20 Hz` Butterworth HPF DC-blocker, extracts `100 ms` `LUFS`, YIN cumulative mean normalized difference pitch $d'(\tau) = \frac{d(\tau)}{\frac{1}{\tau}\sum_{j=1}^{\tau} d(j)}$ (`F0` Hz), physiological crest factor, speech rate (`sps`), and `RT60` room decay.
+
+### 5. Joint-Stereo Phase-Locked `WSOLA` (`qhs-dsp-vad`)
+
+To eliminate inter-channel phase drift and comb filtering when time-stretching stereo TTS audio to match source isochrony:
+
+$$\delta^* = \arg\max_{\delta \in [-\Delta, +\Delta]} \sum_{n=0}^{W-1} \left(x_L[n] + x_R[n]\right)\left(y_L[n + \delta] + y_R[n + \delta]\right), \qquad y_{\text{out}}[t] = \frac{\sum_k w(t - t_k)\, x_{L/R}[t - t_k + s_k + \delta^*]}{\max\!\left(\sum_k w(t - t_k),\, 10^{-6}\right)}$$
+
+- **Mandatory Invariants:** `20–40 ms` Hanning window (`50%` nominal overlap), `±10–15 ms` search tolerance, identical $\delta^*$ applied to both L and R channels (`L/R` correlation `> 0.99`), micro-segments `< 120 ms` bypassed (`1.0x`), hard stretch clamp **`[0.85x, 1.18x]`** after borrowing up to `50%` of trailing inter-segment silence, zero inner-loop heap allocations via `WsolaScratch`, and `target_samples ± 1` accuracy.
+
+### 6. EBU R128 Loudness (`-16 LUFS`) & `4x` Oversampled True-Peak Limiter (`qhs-dub`)
+
+- **Gated Loudness (ITU-R BS.1770-4):** Applies two-stage K-weighting (`+4 dB` high-shelf pre-filter + `38 Hz` RLB high-pass) over `400 ms` blocks with `75%` overlap (`100 ms` step), `-70 LUFS` absolute gate, and `-10 LU` relative gate, normalizing to **`-16.0 ± 1.0 LUFS`**.
+- **`4x` Oversampled `5 ms` Lookahead Limiter:** Evaluates 4-tap Catmull-Rom inter-sample peaks across `4x` sub-phases and applies a `240`-frame (`5 ms` @ `48 kHz`) backward lookahead ramp + `50 ms` release envelope, guaranteeing **0** samples or inter-sample peaks above **`-1.0 dBTP`** ($10^{-1/20} \approx 0.8912509$).
+
+---
+
+## Matroska (`oxideav-mkv`) & `co64` MP4 Byte Invariants
+
+| Invariant | Specification (`plan/08`, §6) | Implementation in `qhs-mux` |
+| :--- | :--- | :--- |
+| **`TimecodeScale` & `i16` Cluster Split Guard** | `TimecodeScale = 100_000 ns` (`0.1 ms` resolution). Block relative timestamps are signed `i16` (`[-32_768, 32_767]`). | `Cluster` MUST split whenever **`delta_ticks > 30_000`** (`3,000 ms` at `0.1 ms` scale) — preventing `i16` overflow across sparse tracks. |
+| **2-Byte EBML VINT `TrackNumber` (`127..251+`)** | Tracks `1..=126` use 1-byte VINT (`0x80 \| n`); tracks `127..=16382` MUST use 2-byte VINT (`0x4000 \| n`). | Verified in `encode_ebml_vint` + `mux_251_tracks_test` (`1` Video + `50` Opus Audio + `200` `0-FD` RAM Subtitles). |
+| **Subtitle Blocks & `CodecPrivate` Rules** | Every subtitle cue uses `BlockGroup` + `BlockDuration` (never `SimpleBlock`). `S_TEXT/ASS` requires `[Script Info]+[V4+ Styles]+[Events]`; `S_TEXT/UTF8` MUST omit `CodecPrivate`. | Enforced both at mux time (`mkv.rs`) and verified by `qhs probe` (`probe.rs`). |
+| **Opus & AAC-LC Container Headers** | MKV Opus: 19-byte `OpusHead` (`pre-skip = 312`), `CodecDelay = 6_500_000 ns`, `SeekPreRoll = 80_000_000 ns`, `DiscardPadding` on EOS. MP4 AAC-LC: `AudioSpecificConfig` (`[0x11, 0x90]`) in `esds` + `elst` priming (`1024`/`2112`). | Pure-Rust encoders verified end-to-end against `symphonia-opus` and `symphonia` AAC decoders. |
+| **Fast-Start `co64` MP4 & Atom Preservation** | `moov` placed before `mdat`; auto-upgrades `stco` -> `co64` when `> 4 GiB`; preserves `tkhd` rotation & `colr`/`mdcv`/`clli`/`dvcC` HDR atoms. | Two-pass `moov` sizing in `mp4.rs` + fail-closed `output_path != input_path` guard + atomic `.tmp` -> `qhs probe` -> `rename`. |
 
 ---
 
@@ -182,7 +270,7 @@ cargo test --workspace --locked
 
 ## Model Context Protocol (`qhs mcp`)
 
-`qhs mcp` exposes 6 native tools over `stdio` JSON-RPC 2.0 (or bearer-token-guarded localhost HTTP) with an async FIFO job queue (`sub_start`, `sub_status`, `sub_cancel`, `sub_formats`, `sub_languages`, `models_status`), sub-millisecond `p99` control-plane latency under 100% CPU load, and bundled agent assets in [`plugin/`](plugin/).
+`qhs mcp` exposes 6 native tools over `stdio` JSON-RPC 2.0 (or bearer-token-guarded localhost HTTP) with an async FIFO job queue (`sub_start`, `sub_status`, `sub_cancel`, `sub_formats`, `sub_languages`, `models_status`), `0.060 ms` `p99` control-plane latency under 100% 4-core CPU load, and bundled agent assets in [`plugin/`](plugin/).
 
 ---
 
@@ -194,6 +282,9 @@ cargo test --workspace --locked
 - [**`plan/02_KERNEL_AND_SIMD_SPEC.md`**](plan/02_KERNEL_AND_SIMD_SPEC.md) — `core::arch::asm!` GEMM, FFT/Mel & CPUID dispatch
 - [**`plan/03_MEDIA_VAD_AND_ASR_SPEC.md`**](plan/03_MEDIA_VAD_AND_ASR_SPEC.md) — Pure-Rust Dual-Tap demux, VAD & Whisper ASR
 - [**`plan/04_TRANSLATION_AND_SUBTITLE_SPEC.md`**](plan/04_TRANSLATION_AND_SUBTITLE_SPEC.md) — NLLB-200 & Unicode/BiDi subtitle rendering
+- [**`plan/05_ROADMAP_PHASES.md`**](plan/05_ROADMAP_PHASES.md) — Sequential **Phases 0 – 11** execution roadmap
+- [**`plan/06_VERIFICATION_AND_BENCHMARKS.md`**](plan/06_VERIFICATION_AND_BENCHMARKS.md) — Quantitative precision, sync, loudness & muxer gates
+- [**`plan/07_MCP_AND_AGENT_SPEC.md`**](plan/07_MCP_AND_AGENT_SPEC.md) — MCP server (`stdio` / localhost HTTP), agent skill & hooks
 - [**`plan/08_DUBBING_AND_MUX_SPEC.md`**](plan/08_DUBBING_AND_MUX_SPEC.md) — `CanonicalPlate`, Critic, `WSOLA`, EBU R128, Opus/AAC & 250-track `oxideav-mkv`
 
 ---
