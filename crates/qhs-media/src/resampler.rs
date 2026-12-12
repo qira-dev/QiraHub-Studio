@@ -120,7 +120,7 @@ impl Resampler {
         let g = gcd(input_rate, target_rate);
         let up = (target_rate / g) as usize;
         let down = (input_rate / g) as usize;
-        let taps = taps_for(input_rate.max(target_rate));
+        let taps = taps_for(input_rate);
         let table_elems = up.saturating_mul(taps);
         if table_elems > MAX_COEFF_ELEMS {
             return Err(format!(
