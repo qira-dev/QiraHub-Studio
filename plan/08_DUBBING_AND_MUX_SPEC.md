@@ -7,17 +7,17 @@
 ## 1. Decoupled Dual-Engine Contract (`sub` | `dub` | `both`)
 
 1. **Modes (`qhs` CLI):**
-   - `qhs sub <input>`: Runs the subtitle engine only (`qh-media` 16 kHz Mono tap -> `qh-dsp-vad` -> `qh-asr` -> `qh-translate` -> `qh-subtitle` -> optional `qh-mux` or sidecar `.srt/.vtt/.ass`).
-   - `qhs dub <input>`: Runs `qh-dub` only (`qh-media` Dual-Tap 48 kHz Stereo + 16 kHz Mono -> `CanonicalPlate` -> `single`/`specialist_chain` -> WSOLA -> Mixing -> Opus/AAC -> `qh-mux` or `--sidecar-audio`).
-   - `qhs both <input>`: Shares **one** `qh-media` Dual-Tap demux/decode pass and **one** `qh-asr` pass, executes `sub` and `dub` in isolated WAL subdirectories (`~/.cache/qhs/jobs/<blake3>/{sub,dub}/wal.jsonl`), and merges **once** at single-pass `qh-mux`.
+   - `qhs sub <input>`: Runs the subtitle engine only (`qhs-media` 16 kHz Mono tap -> `qhs-dsp-vad` -> `qhs-asr` -> `qhs-translate` -> `qhs-subtitle` -> optional `qhs-mux` or sidecar `.srt/.vtt/.ass`).
+   - `qhs dub <input>`: Runs `qhs-dub` only (`qhs-media` Dual-Tap 48 kHz Stereo + 16 kHz Mono -> `CanonicalPlate` -> `single`/`specialist_chain` -> WSOLA -> Mixing -> Opus/AAC -> `qhs-mux` or `--sidecar-audio`).
+   - `qhs both <input>`: Shares **one** `qhs-media` Dual-Tap demux/decode pass and **one** `qhs-asr` pass, executes `sub` and `dub` in isolated WAL subdirectories (`~/.cache/qhs/jobs/<blake3>/{sub,dub}/wal.jsonl`), and merges **once** at single-pass `qhs-mux`.
 2. **Input Preservation (`--keep-original` defaults `true`):**
    - Input video (`H.264`, `HEVC`, `AV1`, `VP9`) is 100% read-only; **zero video re-encoding**.
    - All pre-existing original audio tracks (Main, Commentary, Audio Description), subtitle tracks, chapter markers, cover art, and ASS font attachments (`TTF`/`OTF`) are copied bit-for-bit by default.
-   - `qh-mux` MUST fail closed if `output_path == input_path`.
+   - `qhs-mux` MUST fail closed if `output_path == input_path`.
 
 ---
 
-## 2. Canonical Rust Data Contracts (`qh-core` & `qh-dub`)
+## 2. Canonical Rust Data Contracts (`qhs-core` & `qhs-dub`)
 
 ```rust
 /// Immutable, read-only Arc-shared analysis & separation plate built once per video.
@@ -77,7 +77,7 @@ pub enum DubMode {
 
 ## 3. Phase 8 — 3-Stem Separation, Diarization & DSP Contour
 
-1. **Hardware-Agnostic Provider Traits (`qh-dub`):**
+1. **Hardware-Agnostic Provider Traits (`qhs-dub`):**
    - `SeparationProvider`, `AsrProvider`, `DiarizationProvider`, `TranslatorProvider`, `TtsProvider` are async Rust traits supporting local GPU (`CUDA` / `Metal` / `ROCm`), CPU, or remote HTTP/API adapters with **zero single-vendor lock-in**.
    - **VRAM OOM & Timeout Resilience:** On GPU OOM, halve chunk/batch size (`8 -> 4 -> 1 -> CPU fallback`). On long-chunk timeout, split at lowest-energy VAD midpoint and retry. Rate-limited HTTP adapters use `tokio::sync::Semaphore` + exponential backoff with full jitter on `429`/`503` and circuit-break after `10` consecutive `401`/`403` errors. Never log raw API keys.
 2. **3-Stem Separation (`BS-RoFormer` / `Bandit v2`):**
@@ -91,9 +91,9 @@ pub enum DubMode {
    - Extracts `3.0s..15.0s` of **clean, non-overlapping, de-reverbed** speech per speaker from the `Dialogue` stem.
    - If a speaker has `< 3.0s` total clean speech, falls back deterministically to a gender/age-matched neutral stock speaker embedding (never failing).
    - Simultaneous speakers are grouped into `OverlapGroup` (capped at `<= 3` simultaneous voice lanes; excess background chatter ducked).
-4. **Rust DSP Analysis (`qh-dsp-vad`):**
+4. **Rust DSP Analysis (`qhs-dsp-vad`):**
    - Applies a `20 Hz` HPF DC-blocker before computing `100 ms` `LUFS`, `pYIN` `F0` (ignoring unvoiced frames), crest factor, speech rate, and `RT60`.
-   - Subnormal floats (`|x| < 1e-30`) in `qh-asm-kernels` are flushed to `0.0` to prevent x86/ARM denormal stalls.
+   - Subnormal floats (`|x| < 1e-30`) in `qhs-asm-kernels` are flushed to `0.0` to prevent x86/ARM denormal stalls.
 
 ---
 
@@ -108,7 +108,7 @@ pub enum DubMode {
      - Verifies target-language ID (skipping LID rejection on short interjections `<= 2` words or `<= 600 ms` like `"Oh!"`, `"OK"` to prevent false-positive retry loops).
      - Checks multi-word source-language leakage (ignoring proper nouns/brands), speaker-embedding cosine floor (`>= 0.72`), clipping (`peak >= -0.1 dBFS` or `> 3` consecutive full-scale samples), and extreme duration ratio (`< 0.35x` or `> 2.5x`).
      - If all 3 retries fail, selects the best-scoring attempt or falls back to `Single` adapter—never dropping a spoken line to silence.
-3. **Pre-Stretch Conditioning & Joint-Stereo `WSOLA` (`qh-asm-kernels` / `qh-dsp-vad`):**
+3. **Pre-Stretch Conditioning & Joint-Stereo `WSOLA` (`qhs-asm-kernels` / `qhs-dsp-vad`):**
    - Trim leading/trailing TTS silence `> 80 ms` via energy gate; trim internal pauses `> 250 ms` proportionally if speedup is needed; match target segment `LUFS` contour.
    - **Joint-Stereo Phase Lock (Mandatory):** Compute a **single** cross-correlation lag offset (`±10..15 ms` search tolerance, `20..40 ms` Hanning window, `50%` nominal overlap) on the mono-summed signal and apply the identical hop/shift to both L and R channels (`L/R correlation > 0.99`).
    - **Hard Clamp:** Stretch ratio strictly clamped to **`[0.85x, 1.18x]`**. May borrow up to `50%` of trailing inter-segment silence gap before clamping; if still overflowing, clamp and log a non-fatal isochrony pressure warning.
@@ -118,7 +118,7 @@ pub enum DubMode {
 
 ## 5. Phase 10 — Studio Mixing, Mastering & Opus/AAC Encoding
 
-1. **Streaming 1s Chunk Mixer (`qh-dub`):**
+1. **Streaming 1s Chunk Mixer (`qhs-dub`):**
    - Processes audio in `48,000`-sample (`1s`) streaming chunks; shares read-only `Arc` `Music` + `SFX/Nature` stems across up to `50` dubbed language tracks.
    - **Sidechain Ducking Trigger (`99.6%` `choice`):** Driven strictly by **active synthesized dubbed dialogue + explicit preserved non-verbal bursts**—NEVER by raw breath noise.
      - `Music`: `-12 to -18 dB` duck (`10–20 ms` attack, `200–300 ms` release); `0 dB` during `> 2.0s` interludes.
@@ -140,12 +140,12 @@ pub enum DubMode {
 
 ## 6. Phase 11 — 250-Track Single-Pass Muxer, `0-FD` Subtitles & `qhs probe`
 
-1. **`0-FD` RAM Subtitles & Script-Scoped Typography (`qh-subtitle`):**
+1. **`0-FD` RAM Subtitles & Script-Scoped Typography (`qhs-subtitle`):**
    - All `1..200+` subtitle tracks stay in RAM as compact `Vec<SubtitleCue>` (`0` open file descriptors) until single-pass muxing.
    - **BiDi Isolation (`98.1%` `choice`):** Apply Unicode `RLI`/`PDI` (`\u2067..\u2069`) on **RTL-dominant scripts only** (`Arabic/Urdu/Persian`, `Hebrew`, `Syriac`, `Thaana`), with `LRI`/`PDI` for embedded LTR numbers/URLs inside RTL. Never apply blanket RTL isolates to LTR tracks.
    - **Spaceless Line-Breaking (`98.9%` `choice`):** Apply `UAX #29` grapheme/punctuation spaceless wrapping **strictly to spaceless scripts only** (`CJK`, `Japanese`, `Thai`, `Lao`, `Khmer`, `Burmese` at `16–20` glyphs/line). All spaced scripts wrap cleanly on whitespace (`<= 42` chars/line, `max 2` lines, `17–21` CPS, `>= 40 ms` inter-cue gap).
    - **ASS & SRT Rules:** Strip `UTF-8 BOM` (`\uFEFF`), match ASS `PlayResX`/`PlayResY` to source DAR, default `\an2` (shift `\an8` on bottom-third collision), write `[Script Info]+[V4+ Styles]+[Events]` in `CodecPrivate` for `S_TEXT/ASS`, **omit `CodecPrivate`** for `S_TEXT/UTF8` (SRT), and copy original `TTF`/`OTF` `Attachments` untouched.
-2. **Single-Pass `qh-mux` (`oxideav-mkv` + Fast-Start `co64` MP4):**
+2. **Single-Pass `qhs-mux` (`oxideav-mkv` + Fast-Start `co64` MP4):**
    - **Container Policy (`99.2%` `choice`):** Default to **`.mkv`** whenever `> 4` tracks, ASS styles, `Opus`, or `VP9` are present. If input is `MOV + VP9` or user asks `.mp4` with `VP9`/`Opus`/`ASS`, warn clearly and default to `.mkv` (converting to `AAC-LC` + `tx3g` only if `--out-format mp4` is forced).
    - **Critical Matroska Byte-Level Invariants:**
      1. **`TimecodeScale = 100,000 ns` (`0.1 ms` resolution)** for sub-ms audio/subtitle alignment.

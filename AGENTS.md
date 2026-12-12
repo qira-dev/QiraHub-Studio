@@ -12,14 +12,14 @@ Build **`QiraHub-Studio`** (CLI binary `qhs`): a hardware-agnostic, **Zero-FFmpe
 2. **Zero-Video-Frame-Decode, Hardware-Scoped & Memory-Bounded:**
    - Never decode video frames or re-encode video streams (`--keep-original` defaults `true`).
    - `sub` mode (Phases 0–7): strictly **Zero-GPU**, decodes audio to `16 kHz` Mono `f32` PCM (`<= 4.5 GiB` RSS on 2.5h video).
-   - `dub` / `both` mode (Phases 8–11): **Hardware-Agnostic** (CPU / CUDA / Metal / ROCm / Remote API adapters with zero vendor lock-in), uses single-pass Dual-Tap (`48 kHz` Stereo `f32` + `16 kHz` Mono `f32`), and keeps `qh-mux` peak RAM `<= 2.0 GiB` across 250+ tracks.
+   - `dub` / `both` mode (Phases 8–11): **Hardware-Agnostic** (CPU / CUDA / Metal / ROCm / Remote API adapters with zero vendor lock-in), uses single-pass Dual-Tap (`48 kHz` Stereo `f32` + `16 kHz` Mono `f32`), and keeps `qhs-mux` peak RAM `<= 2.0 GiB` across 250+ tracks.
 3. **1x Master Pass -> N-Language Fan-Out (Zero Duplicate Work):**
    - Never run ASR or stem separation per target language.
    - `sub` runs 1x VAD + 1x ASR (`--force-lang` optional) -> N-language NLLB-200 batch translation.
-   - `dub` / `both` builds 1x immutable `Arc<CanonicalPlate>` (`BS-RoFormer` 3-stem + `Pyannote` + `Whisper` + Rust DSP) -> N-language dub/sub fan-out -> single-pass `qh-mux`.
+   - `dub` / `both` builds 1x immutable `Arc<CanonicalPlate>` (`BS-RoFormer` 3-stem + `Pyannote` + `Whisper` + Rust DSP) -> N-language dub/sub fan-out -> single-pass `qhs-mux`.
 4. **Sequential Execution, Zero Agent Overlap & Zero Shortcuts:**
    - Execute strictly one Phase at a time (`Phase 0` -> `Phase 11`) as defined in `plan/05_ROADMAP_PHASES.md`.
-   - **Zero Agent Overlap:** `sub` (`qh-asr`, `qh-translate`, `qh-subtitle`) and `dub` (`qh-dub`, `qh-mux`) stay strictly decoupled above `qh-core` / `qh-media` / `qh-dsp-vad`, using isolated WAL subdirs (`{sub,dub}/wal.jsonl`).
+   - **Zero Agent Overlap:** `sub` (`qhs-asr`, `qhs-translate`, `qhs-subtitle`) and `dub` (`qhs-dub`, `qhs-mux`) stay strictly decoupled above `qhs-core` / `qhs-media` / `qhs-dsp-vad`, using isolated WAL subdirs (`{sub,dub}/wal.jsonl`).
    - Do NOT skip tests, do NOT leave `TODO` stubs in completed phases, and ALWAYS update `plan/PROGRESS.md` at every phase boundary.
 5. **Mandatory Verification Gates (Every Phase):**
    - `cargo fmt --all -- --check`

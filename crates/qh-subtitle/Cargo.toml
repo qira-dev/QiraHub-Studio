@@ -1,7 +1,0 @@
-[package]
-name = "qh-subtitle"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-publish.workspace = true
-description = "NFC, BiDi and grapheme-aware subtitle rendering for qhs"

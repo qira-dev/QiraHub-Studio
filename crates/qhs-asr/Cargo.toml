@@ -1,0 +1,14 @@
+[package]
+name = "qhs-asr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Whisper large-v3-turbo ASR over GGUF weights, with DTW word timestamps"
+
+[dependencies]
+qhs-core.workspace = true
+qhs-asm-kernels.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true

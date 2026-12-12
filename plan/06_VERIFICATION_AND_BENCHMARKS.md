@@ -8,7 +8,7 @@ No phase or final release is marked complete until every quantitative gate below
 3. `cargo test --workspace --locked` -> **100% pass**
 4. **Zero-C/C++ Audit:** `cargo tree` MUST contain zero `-sys` C-binding crates (`ffmpeg-sys`, `whisper-rs`, `cc`, `cmake`, `bindgen`).
 
-## 2. Kernel Numeric Parity Gate (`qh-asm-kernels`)
+## 2. Kernel Numeric Parity Gate (`qhs-asm-kernels`)
 - `AVX2+FMA` `core::arch::asm!` vs `f64` scalar reference across lengths `1..1024`:
   - `Q8_0` / `Q4_0` / `Q4_K` integer dot sums: **0 bit mismatch** vs scalar quantized reference; `<= 1e-4` relative error vs dequantized `f64`.
   - `softmax`, `layernorm`, `rmsnorm`, `mel_fft`: **`<= 1e-5`** max absolute error.

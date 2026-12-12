@@ -1,21 +1,21 @@
 # PROGRESS — QiraHub-Studio (`qhs`)
 
-**Current Stage:** Phase 4 (`qh-translate`) built and verified (`2026-12-12`) — `5/5` tests pass (`4` unit + `1` synthetic-GGUF E2E), `69/69` `qh-core` tests pass, `0` clippy warnings, `#![forbid(unsafe_code)]`, ready for **Phase 5 (`qh-subtitle`)**. (Golden real-audio WER/RTF benchmark runs after Phase 6 model auto-fetcher).
+**Current Stage:** Phase 4 (`qhs-translate`) built and verified (`2026-12-12`) — `5/5` tests pass (`4` unit + `1` synthetic-GGUF E2E), `69/69` `qhs-core` tests pass, `0` clippy warnings, `#![forbid(unsafe_code)]`, ready for **Phase 5 (`qhs-subtitle`)**. (Golden real-audio WER/RTF benchmark runs after Phase 6 model auto-fetcher).
 
 ## Phase Checklist
 - [x] **Pre-Work:** 39/39 Architecture, Deep-Engine & MCP/Agent Decisions locked via `d1.3-ultra` (Rounds 1–5) + Host hardware profiled (`Intel Core i5-6500`, 4 cores, AVX2+FMA, 15 GiB RAM)
-- [x] **Phase 0:** Workspace Skeleton, Core Contracts & WAL Foundation (`qh-core` full, `qh-cli` entry point, 6 crate skeletons) — gates passed `2026-12-11`
-- [x] **Phase 1:** `core::arch::asm!` & Quantized Tensor Kernels (`qh-asm-kernels`) — gates passed `2026-12-11`
-- [ ] **Phase 2:** Zero-FFmpeg Media Extraction & DSP/VAD (`qh-media`, `qh-dsp-vad`) — built and measured `2026-12-12`: the `plan/05` exit criteria and the `plan/06` §1 gates pass and the §4 heap gate passes, but the §4 gate of 10 seconds is **NOT MET** on this host. Left unticked until that gate is decided (see "The 10-second gate" under Phase 2)
-- [x] **Phase 3:** Whisper `large-v3-turbo` ASR + DTW + Anti-Hallucination (`qh-asr`) — built & verified `2026-12-12` (`10/10` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
-- [x] **Phase 4:** NLLB-200 100+ Language Translation Engine (`qh-translate`) — built & verified `2026-12-12` (`5/5` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
-- [ ] **Phase 5:** Subtitle Ergonomics, Unicode/BiDi & Format Renderers (`qh-subtitle`)
-- [ ] **Phase 6:** Model Manager, CLI/MCP Polish & 2.5h Crash-Resume Stress Test (`qh-cli`)
+- [x] **Phase 0:** Workspace Skeleton, Core Contracts & WAL Foundation (`qhs-core` full, `qhs-cli` entry point, 6 crate skeletons) — gates passed `2026-12-11`
+- [x] **Phase 1:** `core::arch::asm!` & Quantized Tensor Kernels (`qhs-asm-kernels`) — gates passed `2026-12-11`
+- [ ] **Phase 2:** Zero-FFmpeg Media Extraction & DSP/VAD (`qhs-media`, `qhs-dsp-vad`) — built and measured `2026-12-12`: the `plan/05` exit criteria and the `plan/06` §1 gates pass and the §4 heap gate passes, but the §4 gate of 10 seconds is **NOT MET** on this host. Left unticked until that gate is decided (see "The 10-second gate" under Phase 2)
+- [x] **Phase 3:** Whisper `large-v3-turbo` ASR + DTW + Anti-Hallucination (`qhs-asr`) — built & verified `2026-12-12` (`10/10` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
+- [x] **Phase 4:** NLLB-200 100+ Language Translation Engine (`qhs-translate`) — built & verified `2026-12-12` (`5/5` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
+- [ ] **Phase 5:** Subtitle Ergonomics, Unicode/BiDi & Format Renderers (`qhs-subtitle`)
+- [ ] **Phase 6:** Model Manager, CLI/MCP Polish & 2.5h Crash-Resume Stress Test (`qhs-cli`)
 - [ ] **Phase 7:** Golden WER / chrF++ / Timestamp IoU / RTF Precision Gate & Release
-- [ ] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qh-dsp-vad`, `qh-dub`)
-- [ ] **Phase 9:** Config-Driven AI Dubbing (`single` / `specialist_chain`), Critic & Joint-Stereo `WSOLA` (`qh-dub`, `qh-asm-kernels`)
-- [ ] **Phase 10:** Studio Mixing, Dubbed-Dialogue Sidechain Ducking & `96/128 kbps` Opus / AAC-LC Encoding (`qh-dub`)
-- [ ] **Phase 11:** 250-Track Single-Pass Muxer (`oxideav-mkv` + `co64` MP4), `0-FD` Subtitles & `qhs probe` (`qh-mux`, `qh-subtitle`, `qh-cli`)
+- [ ] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qhs-dsp-vad`, `qhs-dub`)
+- [ ] **Phase 9:** Config-Driven AI Dubbing (`single` / `specialist_chain`), Critic & Joint-Stereo `WSOLA` (`qhs-dub`, `qhs-asm-kernels`)
+- [ ] **Phase 10:** Studio Mixing, Dubbed-Dialogue Sidechain Ducking & `96/128 kbps` Opus / AAC-LC Encoding (`qhs-dub`)
+- [ ] **Phase 11:** 250-Track Single-Pass Muxer (`oxideav-mkv` + `co64` MP4), `0-FD` Subtitles & `qhs probe` (`qhs-mux`, `qhs-subtitle`, `qhs-cli`)
 
 ## Verified Metrics Log
 
@@ -26,18 +26,18 @@ Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA), 15 GiB RAM — rustc/c
 |---|---|
 | `cargo fmt --all -- --check` | **PASS** — 0 diffs |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | **PASS** — 0 warnings |
-| `cargo test --workspace --locked` | **PASS** — 70 tests, 0 failed (69 `qh-core`, 1 `qh-cli`) |
+| `cargo test --workspace --locked` | **PASS** — 70 tests, 0 failed (69 `qhs-core`, 1 `qhs-cli`) |
 | `cargo check --workspace` | **PASS** |
 | `cargo build --release --workspace` | **PASS** — release profile `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"` |
 | Zero-C audit: `cargo tree --workspace --edges normal,build` | **PASS** — no `cc`, `cmake`, `bindgen`, `ffmpeg-sys`, `whisper-rs`, `audiopus`, or any `*-sys` crate |
 
 **Delivered in Phase 0**
 - 8-crate workspace registered in the root `Cargo.toml` (edition 2024, rust-version 1.100).
-- `qh-core`: error taxonomy (`thiserror`), `EngineProfile` (`Fast`/`Precision`), the language registry
+- `qhs-core`: error taxonomy (`thiserror`), `EngineProfile` (`Fast`/`Precision`), the language registry
   (`NllbLangCode` / `Iso639_1` / `Script`), pure-Rust BLAKE3, `JobKey` (BLAKE3 job key), XDG `BaseDirs`,
   the atomic `wal.jsonl` checkpoint writer/reader, `CorePool` physical-core helper, and the pipeline
   data contracts (`SpeechSegment`, `WordSpan`, `MasterSegment`, `MasterTranscript`).
-- `qh-cli`: `qhs` binary entry point (version + physical-core pool banner); the six remaining crates
+- `qhs-cli`: `qhs` binary entry point (version + physical-core pool banner); the six remaining crates
   have manifests and documented entry modules for their phases.
 
 **Language registry notes (measured, not assumed)**
@@ -73,7 +73,7 @@ Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA, no AVX-512), 15 GiB RAM
 | GFLOP/s (release, i5-6500) | `vec_dot_q8_0` **12.86**, `gemm_q8_0` **15.61**, `gemm_q4_k` **2.39** (Rust nibble unpack; AVX2 `i32` dot) |
 
 **Delivered in Phase 1**
-- `qh-asm-kernels`: `BlockQ8_0` / `BlockQ4_0` / `BlockQ4_K` (GGUF layouts, `f16`), dequantizers,
+- `qhs-asm-kernels`: `BlockQ8_0` / `BlockQ4_0` / `BlockQ4_K` (GGUF layouts, `f16`), dequantizers,
   `OnceLock<KernelDispatch>` CPUID dispatch (`AVX2+FMA` → scalar; `NEON` on `aarch64`),
   `core::arch::asm!` AVX2 `vec_dot` (`Q8_0`, `Q4_0`, `Q4_K`), cache-tiled `gemm` (1×4 register block),
   `relu` / `gelu` / `softmax` / `rmsnorm` / `layernorm`, 512-point radix-2 FFT + mel filterbank,
@@ -89,11 +89,11 @@ Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA), 15 GiB RAM — rustc/c
 |---|---|
 | `cargo fmt --all -- --check` | **PASS** — 0 diffs |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | **PASS** — 0 warnings |
-| `cargo test -p qh-core -p qh-translate --locked` | **PASS** — 69 `qh-core` + 5 `qh-translate` (`4` unit + `1` synthetic GGUF M2M100 E2E) |
-| `#![forbid(unsafe_code)]` (`qh-translate`) | **PASS** |
+| `cargo test -p qhs-core -p qhs-translate --locked` | **PASS** — 69 `qhs-core` + 5 `qhs-translate` (`4` unit + `1` synthetic GGUF M2M100 E2E) |
+| `#![forbid(unsafe_code)]` (`qhs-translate`) | **PASS** |
 
 **Delivered in Phase 4**
-- `crates/qh-translate`: pure-Rust NLLB-200 Distilled 600M (M2M100) encoder-decoder (`Pre-LayerNorm`, `ReLU` FFN via `qh_asm_kernels::relu_f32`, sinusoidal positional embeddings, `Q4_K`/`Q8_0`/`F32` projections, KV-cached autoregressive decoding), SentencePiece tokenizer with FLORES-200 language tags (`202` NLLB tags from `qh-core`), `3–5` line sliding context window with `[L0]..[Ln]` marker validation and automatic 1-by-1 fallback recovery, same-language passthrough (`100%` timestamp preservation), and atomic `WalRecord::TrDone` write/resume via `WalState::translated_text`.
+- `crates/qhs-translate`: pure-Rust NLLB-200 Distilled 600M (M2M100) encoder-decoder (`Pre-LayerNorm`, `ReLU` FFN via `qhs_asm_kernels::relu_f32`, sinusoidal positional embeddings, `Q4_K`/`Q8_0`/`F32` projections, KV-cached autoregressive decoding), SentencePiece tokenizer with FLORES-200 language tags (`202` NLLB tags from `qhs-core`), `3–5` line sliding context window with `[L0]..[Ln]` marker validation and automatic 1-by-1 fallback recovery, same-language passthrough (`100%` timestamp preservation), and atomic `WalRecord::TrDone` write/resume via `WalState::translated_text`.
 
 ### Phase 2 — Zero-FFmpeg Media Extraction & DSP/VAD (`2026-12-12`)
 Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA, no AVX-512), 15 GiB RAM, TXRUI V650 256 GB NVMe (ext4) — rustc/cargo 1.100.1, `CARGO_BUILD_JOBS=4`.
@@ -128,7 +128,7 @@ Its sound is a conversation a minute: ten turns of synthesized speech (12 senten
 That makes 900 runs of speech whose start and end are known from how the program was laid out.
 FFmpeg builds it in about 6 minutes; it is kept under `target/tmp/long/run/` and reused.
 
-Run: `cargo test --release -p qh-dsp-vad --test long_stream -- --ignored --nocapture`
+Run: `cargo test --release -p qhs-dsp-vad --test long_stream -- --ignored --nocapture`
 
 | Measure | Result |
 |---|---|
@@ -199,7 +199,7 @@ A 2.5 h 16 kHz mono WAV, which takes the pass-through path: exactly 144,000,000 
 max RSS 4.9 MiB, **1.25 s of CPU** (0.82 user, 0.43 system) and **47.9 s, then 65.6 s, of wall** in two runs.
 Almost all of that wall time is writing 576 MiB to this disk.
 
-**VAD split accuracy** (`cargo test -p qh-dsp-vad --test split_accuracy report -- --ignored --nocapture`)
+**VAD split accuracy** (`cargo test -p qhs-dsp-vad --test split_accuracy report -- --ignored --nocapture`)
 
 Three synthesized conversations, 18 utterances, in each condition.
 
@@ -235,7 +235,7 @@ and measured in 1 ms blocks against a lossless WAV.
 
 **Delivered in Phase 2**
 
-- `qh-media`: `probe` lists every audio track with its codec, rate, channels, whether the pure-Rust registry
+- `qhs-media`: `probe` lists every audio track with its codec, rate, channels, whether the pure-Rust registry
   decodes it, and whether it is DRM-protected. `extract_pcm` demuxes with Symphonia, reads past every video packet
   without decoding it, decodes the chosen AAC, MP3, FLAC, ALAC, Vorbis, PCM or Opus track, places each packet
   on the container's timeline, downmixes to mono, resamples to 16 kHz, and streams `f32` to a `.part` file that
@@ -243,11 +243,11 @@ and measured in 1 ms blocks against a lossless WAV.
 - `bmff.rs` reads the ISO-BMFF edit list (lead-in silence, encoder priming to skip, a cap on the length) and
   the sample entries Symphonia does not know; `timeline.rs` turns a lost packet into silence of its own length.
 - `resampler.rs`: a Kaiser-windowed polyphase sinc with the same 2.7 ms of filter at every source rate, each
-  phase normalised to unity DC gain; its inner product is `qh-asm-kernels::vec_dot_f32` (AVX2+FMA `asm!`,
+  phase normalised to unity DC gain; its inner product is `qhs-asm-kernels::vec_dot_f32` (AVX2+FMA `asm!`,
   unaligned loads, four accumulators) over a scalar path that serves as its oracle.
-- `qh-media::ffmpeg`: the opt-in fallback (`-map 0:a:<n> -vn -sn -dn -ac 1 -ar 16000 -f f32le -`), whose
+- `qhs-media::ffmpeg`: the opt-in fallback (`-map 0:a:<n> -vn -sn -dn -ac 1 -ar 16000 -f f32le -`), whose
   absence or failure is reported, never silent.
-- `qh-dsp-vad`: an 80 Hz Butterworth high-pass; an RMS AGC for the decoder; a dual-signal VAD on 10 ms hops
+- `qhs-dsp-vad`: an 80 Hz Butterworth high-pass; an RMS AGC for the decoder; a dual-signal VAD on 10 ms hops
   (noise floor = the quietest of the last 1.5 s + 3 dB; speech is 8 dB above it, or a harmonic frame 2 dB
   above the recent mean); then a 3-of-5 vote, merges under 400 ms, drops under 100 ms, 200 and 300 ms of
   padding, and a valley cut of anything over 28 s between 20 and 28 s. `plan_job` checkpoints the plan in
@@ -255,10 +255,10 @@ and measured in 1 ms blocks against a lossless WAV.
 - The resampler now reads its window where it lies and drops spent samples 8,192 at a time, and steps each
   output's centre from the last one's instead of dividing for every output: the resample stage of 2.5 h fell
   from 9.35 s to 3.00 s, and the whole extraction from 18.4 s to 12.3 s of CPU, on bit-identical output.
-- Workspace: `qh-media` in `[workspace.dependencies]`; `qh-dsp-vad` takes `qh-media` as a dev-dependency for
+- Workspace: `qhs-media` in `[workspace.dependencies]`; `qhs-dsp-vad` takes `qhs-media` as a dev-dependency for
   the 2.5 h gate. `Cargo.lock` changed by that one line.
-- Tests: `qh-media` has 75 unit tests (73 before: two resampler tests added, one temporary profiling test
-  removed) and `qh-dsp-vad` has `tests/long_stream.rs` (4 layout tests and the 2.5 h gate) with its fixture
+- Tests: `qhs-media` has 75 unit tests (73 before: two resampler tests added, one temporary profiling test
+  removed) and `qhs-dsp-vad` has `tests/long_stream.rs` (4 layout tests and the 2.5 h gate) with its fixture
   builder in `tests/common/long_fixture.rs`.
 
 **Known limits and deviations**
@@ -314,7 +314,7 @@ The drive is a TXRUI V650 256 GB, a budget model (the notes of 2026-12-11 descri
 VC3S500J, on kernel 7.0.0-48-generic; its kernel log since boot shows no NVMe error, timeout or reset.
 Its read side is fast, 0.6–1.0 GB/s; its write and sync path is not.
 On 2026-12-11 a 128 MiB write took 2.0–16.9 s across 16 samples over 30 minutes
-(`target/qhsub-bench/profile/writelog.txt`), and a 576 MiB write 19–23 s, or 23–40 s with fsync.
+(`target/qhs-bench/profile/writelog.txt`), and a 576 MiB write 19–23 s, or 23–40 s with fsync.
 
 So of the 30 s or so of wall time, about 12 s is the engine and the rest is this disk.
 The 10 seconds are missed twice over: by the disk, and, with no disk at all, by the CPU, which needs 2.2 s

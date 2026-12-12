@@ -1,6 +1,6 @@
 # 04 — 100+ Language Translation, Subtitle Rendering & WAL Checkpoint Spec
 
-## 1. NLLB-200 Multilingual Translation Engine (`qh-translate`)
+## 1. NLLB-200 Multilingual Translation Engine (`qhs-translate`)
 - **Model:** `nllb-200-distilled-600M` in `GGUF Q4_K_M` (~410 MiB mmap'd) + SentencePiece BPE tokenizer (`256k` vocab, pure Rust).
 - **Stage Handoff:** Drop Whisper encoder/decoder activation arenas *before* mapping NLLB-200 so Whisper + NLLB never compete for RAM on 15 GiB hosts.
 - **200-Language Registry:**
@@ -12,7 +12,7 @@
   - **Alignment Verification:** After decoding, verify all `[L0..Lk]` indices exist verbatim. If any batch drops or merges a marker, automatically re-translate the mismatched cues **1-by-1 in isolated fallback mode** so timestamps NEVER shift or desync.
 - **Same-Language Passthrough:** If a chunk's `detected_lang == target_lang`, copy the master text directly without wasting NLLB cycles.
 
-## 2. Subtitle Ergonomics, Unicode & BiDi Safety (`qh-subtitle`)
+## 2. Subtitle Ergonomics, Unicode & BiDi Safety (`qhs-subtitle`)
 - **Cue Segmentation (from Word Timestamps):**
   - Target max **42 display columns** per line (CJK/fullwidth = `2` columns; combining marks = `0` columns; grapheme clusters via `unicode-segmentation` so **Bengali/Devanagari conjuncts NEVER split mid-cluster**).
   - Max **2 lines per cue**, max **~17–20 CPS** (Characters Per Second), min cue duration `800 ms`, max cue duration `6,500 ms`, min gap between cues `40 ms` (prevent flicker).
@@ -28,7 +28,7 @@
   4. `--dual` — Stacked bilingual mode (Target language on top / Original spoken language below, or vice versa, in `.srt`/`.vtt`/`.ass`).
   5. `.json` — Structured master + per-language telemetry (word timestamps, `detected_lang`, `lang_prob`, `no_speech_prob`, RTF).
 
-## 3. Atomic WAL Crash-Resume Checkpointing (`qh-core`)
+## 3. Atomic WAL Crash-Resume Checkpointing (`qhs-core`)
 - **Job Key:** `BLAKE3(canonical_video_size + first_64KB + last_64KB + mtime + model_id + force_lang + target_langs)`.
 - **WAL Format (`~/.cache/qhs/jobs/<job_key>/wal.jsonl`):**
   - Append-only newline-delimited JSON records, written via `write + flush + sync_data`:

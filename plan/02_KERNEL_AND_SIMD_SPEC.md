@@ -1,4 +1,4 @@
-# 02 — `core::arch::asm!` & SIMD Kernel Specification (`qh-asm-kernels`)
+# 02 — `core::arch::asm!` & SIMD Kernel Specification (`qhs-asm-kernels`)
 
 ## 1. Zero-FFI Rule & Runtime CPUID Dispatch
 - **100% Rust Crate:** Uses `core::arch::asm!` inside `#[target_feature(enable = "...")]` wrappers. No `.S`/`.asm` files, no `nasm`, no `cc`.
@@ -24,7 +24,7 @@
    - Super-block `d: f16`, `dmin: f16`, `scales: [u8; 12]`, `qs: [u8; 128]`.
    - **Used for:** Default NLLB-200 distilled `600M` (`Q4_K_M`) for near-FP16 translation quality at 4-bit memory bandwidth.
 
-## 3. Hot Kernels Required in `qh-asm-kernels`
+## 3. Hot Kernels Required in `qhs-asm-kernels`
 1. **`gemv_q8_0_q8_0` & `gemm_q8_0_q8_0` (Autoregressive Decoder + Prefill):**
    - x86_64 `AVX2+FMA` micro-kernel:
      - `vpmaddubsw` (`u8 * i8 -> i16` pairs) + `vpmaddwd` (`i16 -> i32` 4-way sum) + `vcvtdq2ps` + `vfmadd231ps` with block scale `d_w * d_x`.

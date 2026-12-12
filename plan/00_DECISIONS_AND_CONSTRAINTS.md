@@ -35,4 +35,4 @@ All 17 core engine decisions below (plus 22 MCP/Agent decisions in `plan/07_MCP_
 
 ## 3. Commercial / Future-Readiness Boundary
 - Built initially as a standalone personal CLI + library workspace.
-- Keep `qh-core` and engine crates strictly decoupled from any future UI, team server, or license layer so the core can cleanly support an Open-Core split later without refactoring.
+- Keep `qhs-core` and engine crates strictly decoupled from any future UI, team server, or license layer so the core can cleanly support an Open-Core split later without refactoring.

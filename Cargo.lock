@@ -118,32 +118,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "qh-asm-kernels"
+name = "qhs-asm-kernels"
 version = "0.1.0"
 dependencies = [
- "qh-core",
+ "qhs-core",
 ]
 
 [[package]]
-name = "qh-asr"
+name = "qhs-asr"
 version = "0.1.0"
 dependencies = [
- "qh-asm-kernels",
- "qh-core",
+ "qhs-asm-kernels",
+ "qhs-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "qh-cli"
+name = "qhs-cli"
 version = "0.1.0"
 dependencies = [
- "qh-core",
+ "qhs-core",
 ]
 
 [[package]]
-name = "qh-core"
+name = "qhs-core"
 version = "0.1.0"
 dependencies = [
  "num_cpus",
@@ -153,35 +153,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "qh-dsp-vad"
+name = "qhs-dsp-vad"
 version = "0.1.0"
 dependencies = [
- "qh-asm-kernels",
- "qh-core",
- "qh-media",
+ "qhs-asm-kernels",
+ "qhs-core",
+ "qhs-media",
 ]
 
 [[package]]
-name = "qh-media"
+name = "qhs-media"
 version = "0.1.0"
 dependencies = [
- "qh-asm-kernels",
- "qh-core",
+ "qhs-asm-kernels",
+ "qhs-core",
  "symphonia",
  "symphonia-opus",
 ]
 
 [[package]]
-name = "qh-subtitle"
+name = "qhs-subtitle"
 version = "0.1.0"
 
 [[package]]
-name = "qh-translate"
+name = "qhs-translate"
 version = "0.1.0"
 dependencies = [
- "qh-asm-kernels",
- "qh-asr",
- "qh-core",
+ "qhs-asm-kernels",
+ "qhs-asr",
+ "qhs-core",
  "serde",
  "thiserror 2.0.21",
 ]

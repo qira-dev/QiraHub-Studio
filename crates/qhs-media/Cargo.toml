@@ -1,0 +1,16 @@
+[package]
+name = "qhs-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Zero-FFmpeg pure-Rust demuxer and audio decoder producing 16 kHz mono f32 PCM"
+
+[dependencies]
+qhs-core.workspace = true
+qhs-asm-kernels.workspace = true
+symphonia.workspace = true
+symphonia-opus.workspace = true
+
+[dev-dependencies]
+qhs-core.workspace = true

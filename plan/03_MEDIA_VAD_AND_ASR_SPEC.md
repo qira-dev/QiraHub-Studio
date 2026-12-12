@@ -1,6 +1,6 @@
 # 03 — Media Extraction, DSP/VAD & Whisper ASR Specification
 
-## 1. Zero-FFmpeg Media Layer (`qh-media`)
+## 1. Zero-FFmpeg Media Layer (`qhs-media`)
 - **Pure-Rust Demux + Decode (`symphonia` pure-Rust features + `ogg`/`lewton`/`claxon` or native ISO-BMFF/Matroska probe):**
   - Strictly **ZERO** C-FFI (`no ffmpeg-sys`, `no mpv`, `no gstreamer`).
   - Containers: `.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`, `.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`.
@@ -19,7 +19,7 @@
 - **Rare Proprietary Codec Policy:**
   - If the audio track is `Dolby TrueHD`, `DTS-HD`, `EAC3/AC-3` (when unsupported), or encrypted DRM: emit a clear actionable error explaining the codec name, and support an explicit opt-in `--ffmpeg-fallback` flag that shells out to user-installed `ffmpeg -vn -ac 1 -ar 16000 -f f32le` if present on `$PATH`.
 
-## 2. DSP Pre-Conditioning & VAD Splitter (`qh-dsp-vad`)
+## 2. DSP Pre-Conditioning & VAD Splitter (`qhs-dsp-vad`)
 1. **DSP Conditioning:**
    - 2nd-order Butterworth **`80 Hz` High-Pass Filter** (kills rumble/wind/AC hum without touching human vocal fundamentals).
    - Gentle frame-level **RMS AGC** (prevents whisper clipping and boosts quiet dialogue before Mel extraction).
@@ -28,7 +28,7 @@
    - Merge adjacent speech bursts separated by `< 400 ms` silence; split any continuous speech block `> 28.0 s` at lowest-energy valley (`20–28s` target window so each chunk fits inside Whisper's `30s` encoder receptive field with zero mid-word cuts).
    - Output `Vec<SpeechSegment>` persisted immediately to job `wal.jsonl`.
 
-## 3. Whisper `large-v3-turbo` ASR Engine (`qh-asr`)
+## 3. Whisper `large-v3-turbo` ASR Engine (`qhs-asr`)
 - **GGUF Mmap Loader:** Parses GGUF v3 header + tensor table, maps weights read-only via `memmap2`, verifies architecture metadata (`n_mels = 128` for `v3-turbo` vs `80` for `v2/small`).
 - **30s Encoder Window Contract:** Pad every `< 30s` VAD speech chunk with zero-energy silence to exact `3000` Mel frames (`1500` encoder frames after Conv1D stride-2) so Whisper's learned `1500`-position embeddings align identically, while clamping DTW timestamps strictly to the actual unpadded `chunk_duration_ms`.
 - **Master Language Strategy:**

@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/qh-core",
-    "crates/qh-asm-kernels",
-    "crates/qh-media",
-    "crates/qh-dsp-vad",
-    "crates/qh-asr",
-    "crates/qh-translate",
-    "crates/qh-subtitle",
-    "crates/qh-cli",
+    "crates/qhs-core",
+    "crates/qhs-asm-kernels",
+    "crates/qhs-media",
+    "crates/qhs-dsp-vad",
+    "crates/qhs-asr",
+    "crates/qhs-translate",
+    "crates/qhs-subtitle",
+    "crates/qhs-cli",
 ]
 
 [workspace.package]
@@ -18,9 +18,9 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
-qh-core = { path = "crates/qh-core" }
-qh-asm-kernels = { path = "crates/qh-asm-kernels" }
-qh-media = { path = "crates/qh-media" }
+qhs-core = { path = "crates/qhs-core" }
+qhs-asm-kernels = { path = "crates/qhs-asm-kernels" }
+qhs-media = { path = "crates/qhs-media" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
