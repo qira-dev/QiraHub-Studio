@@ -14,6 +14,8 @@ path = "src/main.rs"
 qhs-core.workspace = true
 qhs-asm-kernels = { path = "../qhs-asm-kernels" }
 qhs-media.workspace = true
+qhs-dub = { path = "../qhs-dub" }
+qhs-mux.workspace = true
 qhs-dsp-vad = { path = "../qhs-dsp-vad" }
 qhs-asr = { path = "../qhs-asr" }
 qhs-translate = { path = "../qhs-translate" }

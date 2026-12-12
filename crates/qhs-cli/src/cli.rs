@@ -482,6 +482,30 @@ pub fn execute(cmd: Command) -> Result<i32> {
             Ok(0)
         }
         Command::Probe { video_path, json } => {
+            if let Ok(mux_probe) = qhs_mux::probe_container(&video_path) {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&mux_probe)?);
+                } else {
+                    println!(
+                        "Container: {:?} ({} bytes, {} tracks, probe={} ms)",
+                        mux_probe.container,
+                        mux_probe.file_size_bytes,
+                        mux_probe.track_count,
+                        mux_probe.probe_elapsed_ms
+                    );
+                    println!(
+                        "Checks: unique_ids={}, i16_overflows={}, monotonic_pts={}, default_audio={}, bcp47_ok={}, codec_private_ok={}, co64={}",
+                        mux_probe.unique_track_ids,
+                        mux_probe.cluster_i16_overflows,
+                        mux_probe.monotonic_pts,
+                        mux_probe.default_audio_tracks,
+                        mux_probe.valid_bcp47_tags,
+                        mux_probe.codec_private_ok,
+                        mux_probe.uses_co64
+                    );
+                }
+                return Ok(0);
+            }
             let info = probe(&video_path).map_err(|e| CliError::Media(e.to_string()))?;
             if json {
                 let payload = serde_json::json!({

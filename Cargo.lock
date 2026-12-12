@@ -172,7 +172,9 @@ dependencies = [
  "qhs-asr",
  "qhs-core",
  "qhs-dsp-vad",
+ "qhs-dub",
  "qhs-media",
+ "qhs-mux",
  "qhs-subtitle",
  "qhs-translate",
  "serde",
@@ -223,6 +225,18 @@ dependencies = [
  "qhs-core",
  "symphonia",
  "symphonia-opus",
+]
+
+[[package]]
+name = "qhs-mux"
+version = "0.1.0"
+dependencies = [
+ "qhs-core",
+ "qhs-dub",
+ "qhs-subtitle",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
