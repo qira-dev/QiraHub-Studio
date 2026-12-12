@@ -176,41 +176,88 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    const HOME_DIR: &str = r"C:\Users\u";
+    #[cfg(not(windows))]
+    const HOME_DIR: &str = "/home/u";
+
+    #[cfg(windows)]
+    const CACHE_DIR: &str = r"C:\cache";
+    #[cfg(not(windows))]
+    const CACHE_DIR: &str = "/cache";
+
+    #[cfg(windows)]
+    const DATA_DIR: &str = r"C:\data";
+    #[cfg(not(windows))]
+    const DATA_DIR: &str = "/data";
+
+    fn expected_default_cache(home: &str) -> PathBuf {
+        let home = Path::new(home);
+        #[cfg(target_os = "macos")]
+        {
+            home.join("Library").join("Caches")
+        }
+        #[cfg(windows)]
+        {
+            home.join("AppData").join("Local")
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            home.join(".cache")
+        }
+    }
+
+    fn expected_default_data(home: &str) -> PathBuf {
+        let home = Path::new(home);
+        #[cfg(target_os = "macos")]
+        {
+            home.join("Library").join("Application Support")
+        }
+        #[cfg(windows)]
+        {
+            home.join("AppData").join("Roaming")
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            home.join(".local").join("share")
+        }
+    }
+
     #[test]
     fn without_xdg_variables_the_directories_live_under_home() {
-        let dirs = BaseDirs::resolve(env(&[("HOME", "/home/u")])).unwrap();
-        assert_eq!(dirs.cache_home(), Path::new("/home/u/.cache"));
-        assert_eq!(dirs.data_home(), Path::new("/home/u/.local/share"));
+        let dirs = BaseDirs::resolve(env(&[("HOME", HOME_DIR)])).unwrap();
+        assert_eq!(dirs.cache_home(), expected_default_cache(HOME_DIR));
+        assert_eq!(dirs.data_home(), expected_default_data(HOME_DIR));
     }
 
     #[test]
     fn empty_xdg_variables_count_as_unset() {
         let dirs = BaseDirs::resolve(env(&[
-            ("HOME", "/home/u"),
+            ("HOME", HOME_DIR),
             ("XDG_CACHE_HOME", ""),
             ("XDG_DATA_HOME", ""),
         ]))
         .unwrap();
-        assert_eq!(dirs.cache_home(), Path::new("/home/u/.cache"));
-        assert_eq!(dirs.data_home(), Path::new("/home/u/.local/share"));
+        assert_eq!(dirs.cache_home(), expected_default_cache(HOME_DIR));
+        assert_eq!(dirs.data_home(), expected_default_data(HOME_DIR));
     }
 
     #[test]
     fn absolute_xdg_variables_win_over_the_defaults() {
         let dirs = BaseDirs::resolve(env(&[
-            ("HOME", "/home/u"),
-            ("XDG_CACHE_HOME", "/cache"),
-            ("XDG_DATA_HOME", "/data"),
+            ("HOME", HOME_DIR),
+            ("XDG_CACHE_HOME", CACHE_DIR),
+            ("XDG_DATA_HOME", DATA_DIR),
         ]))
         .unwrap();
-        assert_eq!(dirs.cache_home(), Path::new("/cache"));
-        assert_eq!(dirs.data_home(), Path::new("/data"));
+        assert_eq!(dirs.cache_home(), Path::new(CACHE_DIR));
+        assert_eq!(dirs.data_home(), Path::new(DATA_DIR));
     }
 
     #[test]
     fn a_relative_xdg_path_is_rejected() {
-        let error = BaseDirs::resolve(env(&[("HOME", "/home/u"), ("XDG_CACHE_HOME", "cache")]))
-            .unwrap_err();
+        let error =
+            BaseDirs::resolve(env(&[("HOME", HOME_DIR), ("XDG_CACHE_HOME", "cache")])).unwrap_err();
         assert!(
             matches!(&error, Error::XdgVarNotAbsolute { var, value } if *var == "XDG_CACHE_HOME" && value == "cache")
         );
@@ -234,16 +281,19 @@ mod tests {
 
     #[test]
     fn job_and_model_paths_follow_the_layout_of_the_blueprint() {
-        let dirs = BaseDirs::resolve(env(&[("HOME", "/home/u")])).unwrap();
+        let dirs = BaseDirs::resolve(env(&[("HOME", HOME_DIR)])).unwrap();
         let key: JobKey = "ab".repeat(32).parse().unwrap();
         assert_eq!(
             dirs.job_dir(&key),
-            Path::new("/home/u/.cache/qhs/jobs").join(key.to_string())
+            expected_default_cache(HOME_DIR)
+                .join("qhs")
+                .join("jobs")
+                .join(key.to_string())
         );
         assert_eq!(dirs.wal_path(&key), dirs.job_dir(&key).join("wal.jsonl"));
         assert_eq!(
             dirs.models_dir(),
-            Path::new("/home/u/.local/share/qhs/models")
+            expected_default_data(HOME_DIR).join("qhs").join("models")
         );
     }
 }

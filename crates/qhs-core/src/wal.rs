@@ -447,6 +447,8 @@ mod tests {
                 text: "এক".to_owned(),
             })
             .unwrap();
+        assert_eq!(writer.path(), path);
+        drop(writer);
 
         let state = WalState::load(&path).unwrap();
         assert_eq!(
@@ -465,7 +467,6 @@ mod tests {
             "এক",
             "Bengali text survives the round trip"
         );
-        assert_eq!(writer.path(), path);
     }
 
     #[test]
@@ -506,6 +507,7 @@ mod tests {
                 segment: master(2, "third"),
             })
             .unwrap();
+        drop(writer);
         let state = WalState::load(&path).unwrap();
         assert!(state.is_asr_done(2));
         assert_eq!(state.asr_done[&2].text, "third");
@@ -525,6 +527,7 @@ mod tests {
 
         let mut writer = WalWriter::resume(&path).unwrap();
         writer.append(&vad_plan()).unwrap();
+        drop(writer);
         let contents = fs::read_to_string(&path).unwrap();
         assert!(contents.starts_with("{\"kind\":\"vad_plan\""), "{contents}");
         assert_eq!(contents.lines().count(), 1);
@@ -661,6 +664,7 @@ mod tests {
                 text: "দ্বিতীয়".to_owned(),
             })
             .unwrap();
+        drop(writer);
 
         let state = WalState::load(&path).unwrap();
         assert_eq!(state.asr_done.len(), 1);
@@ -679,6 +683,7 @@ mod tests {
                 segments: vec![speech(7)],
             })
             .unwrap();
+        drop(writer);
         let state = WalState::load(&path).unwrap();
         assert_eq!(state.vad_plan.unwrap(), vec![speech(7)]);
     }
@@ -722,6 +727,7 @@ mod tests {
                 segment: master(1, "kept"),
             })
             .unwrap();
+        drop(writer);
         let state = WalState::load(&path).unwrap();
         assert!(!state.is_asr_done(0));
         assert!(state.is_asr_done(1));
@@ -754,6 +760,7 @@ mod tests {
                 segment: master(0, "stored"),
             })
             .unwrap();
+        drop(writer);
         assert!(WalState::load(&path).unwrap().is_asr_done(0));
     }
 
