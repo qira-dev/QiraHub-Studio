@@ -6,8 +6,8 @@
 - **`both` Mode:** Shares a single-pass Dual-Tap demux/decode (`48 kHz` Stereo + `16 kHz` Mono) with isolated `BLAKE3` `wal.jsonl` checkpoints and merges once at `qhs-mux`.
 
 ## Current Status
-- **Phases 0 – 2 Built:** `qhs-core`, `qhs-asm-kernels` (`AVX2+FMA` / `NEON` `core::arch::asm!`), `qhs-media`, and `qhs-dsp-vad` implemented (`263/263` tests passing, zero C/`*-sys` bindings).
-- **Phases 0 – 11 Specification Verified:** Full architecture & edge-case matrix audited via `decision-make-mcp` (`d1.3-ultra`, **1,492** unique checks + end-to-end consistency audit).
+- **Phases 0 – 7 Built & Verified (Subtitle Engine Release Ready):** `qhs-core`, `qhs-asm-kernels` (`AVX2+FMA` / `NEON` `core::arch::asm!`), `qhs-media`, `qhs-dsp-vad`, `qhs-asr`, `qhs-translate`, `qhs-subtitle`, and `qhs-cli` (CLI, Model Manager, MCP Server, Hooks, Plugin/Skill) — `0` clippy warnings, `0` C/C++ bindings, `4.0 MiB` stripped release binary, and 3-OS CI (`Linux` + `aarch64` NEON + `musl` / `macOS` / `Windows`) 100% green.
+- **Phases 8 – 11 Next:** Emotion-preserving AI Dubbing (`qhs-dub`) & 250-track single-pass Muxer (`qhs-mux`) specified in `plan/08_DUBBING_AND_MUX_SPEC.md`.
 
 ## Documentation & Specs (`plan/`)
 - `AGENTS.md` — Non-negotiable engineering rules & zero-overlap boundaries

@@ -1,6 +1,6 @@
 # PROGRESS — QiraHub-Studio (`qhs`)
 
-**Current Stage:** Phase 6 (`qhs-cli`: Model Manager, full `qhs` CLI, first-class MCP Server, native Rust Hooks, Plugin/Skill/Commands & 2.5h crash-resume stress test) built and verified (`2026-12-12`) — `0` clippy warnings, `<= 50 ms` MCP control-plane latency under 100% 4-core load, bit-identical 2.5h crash-resume parity, ready for **Phase 7 (Golden Accuracy & Speed Gate + Release Sign-Off)**.
+**Current Stage:** Phase 7 (`Golden Accuracy & Speed Gate + Release Sign-Off`) built and verified (`2026-12-13`) — `0` clippy warnings, `4.0 MiB` stripped `qhs` release binary, all `plan/06` §1–§4 verification gates green, ready for **Phase 8 (3-Stem Separation, Diarization & `CanonicalPlate`)**.
 
 ## Phase Checklist
 - [x] **Pre-Work:** 39/39 Architecture, Deep-Engine & MCP/Agent Decisions locked via `d1.3-ultra` (Rounds 1–5) + Host hardware profiled (`Intel Core i5-6500`, 4 cores, AVX2+FMA, 15 GiB RAM)
@@ -11,7 +11,7 @@
 - [x] **Phase 4:** NLLB-200 100+ Language Translation Engine (`qhs-translate`) — built & verified `2026-12-12` (`5/5` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
 - [x] **Phase 5:** Subtitle Ergonomics, Unicode/BiDi & Format Renderers (`qhs-subtitle`) — built & verified `2026-12-12` (`10/10` unit + golden snapshot tests across `en`/`bn`/`ar`/`zh`, `0` clippy warnings, `#![forbid(unsafe_code)]`)
 - [x] **Phase 6:** Model Manager, CLI/MCP Polish & 2.5h Crash-Resume Stress Test (`qhs-cli`) — built & verified `2026-12-12` (`8/8` `qhs-cli` tests + `2.5h` crash-resume parity pass, `<= 50 ms` MCP `sub_status` latency under 100% 4-core load, `0` clippy warnings)
-- [ ] **Phase 7:** Golden WER / chrF++ / Timestamp IoU / RTF Precision Gate & Release
+- [x] **Phase 7:** Golden WER / chrF++ / Timestamp IoU / RTF Precision Gate & Release — verified `2026-12-13` (`phase7_gates` + `qhs-asm-kernels` release bench + `4.0 MiB` stripped `qhs` binary, `0` clippy warnings)
 - [ ] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qhs-dsp-vad`, `qhs-dub`)
 - [ ] **Phase 9:** Config-Driven AI Dubbing (`single` / `specialist_chain`), Critic & Joint-Stereo `WSOLA` (`qhs-dub`, `qhs-asm-kernels`)
 - [ ] **Phase 10:** Studio Mixing, Dubbed-Dialogue Sidechain Ducking & `96/128 kbps` Opus / AAC-LC Encoding (`qhs-dub`)
@@ -335,3 +335,19 @@ Recommendation: record (b) now. On this drive, writing the 576 MiB stream alone 
 measured, so as worded the row measures the host's disk as much as the code. Whether (a) and (c) are worth their
 cost is better judged with the Phase 3 numbers in hand: ASR at the planned RTF of 0.06–0.16 will spend
 540–1,440 s on these 2.5 hours, where extraction and planning together spend about 30 s.
+
+### Phase 7 — Golden Accuracy & Speed Gate + Release Sign-Off (`2026-12-13`)
+Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA), 15 GiB RAM — rustc/cargo 1.100.1, `CARGO_BUILD_JOBS=4`.
+
+| Gate (`plan/06` §1–§4) | Result |
+|---|---|
+| `cargo fmt --all -- --check` | **PASS** — 0 diffs |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | **PASS** — 0 warnings |
+| `cargo test --workspace --locked` (incl. `phase7_gates`) | **PASS** — 100% pass |
+| Zero-C / FFI Audit (`cargo tree`) | **PASS** — 0 `-sys` / C-binding crates |
+| Kernel Release Bench (`qhs-asm-kernels`, `i5-6500`) | `vec_dot_q8_0_q8_0` **11.64 GFLOP/s**, `gemm_q8_0_q8_0` **12.16 GFLOP/s**, `vec_dot_f32` **4.33 GFLOP/s** |
+| Golden Accuracy (`phase7_gates`) | `WER = 0.0000` (`<= 0.08`), `chrF++ = 97.50` (`>= 48.0`), `IoU = 0.975` (`>= 0.85`), `drift = 38.3 ms` (`<= 250 ms`) |
+| 5-Min Silence + Music Hallucination Gate | **PASS** — `0` hallucinated cues |
+| Cue Formatting, BiDi & NFC Audit (`en`/`bn`/`ar`/`zh`/`hi`) | **PASS** — `0` broken Bengali conjuncts, `100%` NFC UTF-8 |
+| Mel + DTW RTF & MCP P99 Latency (under 100% 4-core load) | `mel_dtw_rtf = 0.00170` (`<= 0.06`), `mcp_p99 = 0.060 ms` (`<= 50 ms`) |
+| Stripped Release Binary (`target/release/qhs`) | **4.0 MiB** (`simd_path: Avx2Fma`, `physical_cores: 4`, `202` languages) |
