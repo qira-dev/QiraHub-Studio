@@ -18,6 +18,7 @@ pub mod filter;
 pub mod plan;
 pub mod prosody;
 pub mod vad;
+pub mod wsola;
 
 pub use filter::{Biquad, RmsAgc};
 pub use plan::{VadConfig, plan_from_pcm_file, plan_from_samples, plan_job};
@@ -26,3 +27,7 @@ pub use prosody::{
     extract_paralinguistic_tags, flush_subnormals,
 };
 pub use vad::{FrameFeatures, HOP, SAMPLE_RATE, Vad, WIN};
+pub use wsola::{
+    WSOLA_BYPASS_MS, WSOLA_MAX_SPEED, WSOLA_MIN_SPEED, WsolaConfig, WsolaResult, WsolaScratch,
+    compute_clamped_target_frames, trim_edge_silence_stereo, wsola_stretch_stereo,
+};
