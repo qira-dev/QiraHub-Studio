@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Format, Clippy, Test & Zero-C Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg (for test fixture generation)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked < /dev/null
+
+      - name: Cross-check aarch64 NEON kernels
+        run: cargo check --workspace --target aarch64-unknown-linux-gnu --locked
+
+      - name: Zero-C / FFI dependency audit
+        run: |
+          TREE=$(cargo tree --workspace --edges normal,build --locked)
+          if echo "$TREE" | grep -E '(\bcc\b|\bcmake\b|\bbindgen\b|\bpkg-config\b|-sys\b|ffmpeg-sys|whisper-rs|audiopus)'; then
+            echo "ERROR: Forbidden C/FFI dependency detected!"
+            exit 1
+          fi
+          echo "Zero-C audit passed."
