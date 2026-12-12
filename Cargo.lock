@@ -145,14 +145,14 @@ dependencies = [
 
 [[package]]
 name = "qhs-asm-kernels"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-core",
 ]
 
 [[package]]
 name = "qhs-asr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-asm-kernels",
  "qhs-core",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bytemuck",
  "getrandom",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "num_cpus",
  "serde",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-dsp-vad"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-asm-kernels",
  "qhs-core",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-dub"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-core",
  "qhs-dsp-vad",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-media"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-asm-kernels",
  "qhs-core",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-mux"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-core",
  "qhs-dub",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-subtitle"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-core",
  "qhs-translate",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "qhs-translate"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qhs-asm-kernels",
  "qhs-asr",
