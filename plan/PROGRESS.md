@@ -1,6 +1,6 @@
 # PROGRESS — QiraHub-Studio (`qhs`)
 
-**Current Stage:** Phase 9 (`Config-Driven AI Dubbing, Quality Critic & Joint-Stereo WSOLA`) built and verified (`2026-12-13`) — `DubMode::Single` / `SpecialistChain` (max-2 condense, deterministic `BLAKE3` seed, adapter-driven text normalization, `QualityCritic` max-3 retry + interjection guard + cosine `>= 0.72` + clipping guard + best-attempt fallback), Joint-Stereo Phase-Locked `WSOLA` (`[0.85x, 1.18x]`, `L/R > 0.99`), `0` clippy warnings, ready for **Phase 10 (Studio Mixing, Sidechain Ducking & Opus/AAC Encoding)**.
+**Current Stage:** Phase 10 (`Studio Mixing, Sidechain Ducking & Opus/AAC Encoding`) built and verified (`2026-12-13`) — `StreamingStudioMixer` (`1s` / `48,000`-frame chunks, `Arc<SharedStems>`, sidechain ducking `-15 dB` driven strictly by active speech/non-verbal bursts, breath-only guard, `> 2.0s` interlude release, `-3 dB` overlap headroom, `RT60 <= 25%` wet reverb, `NaN`/`Inf` guard), EBU R128 (`-16.0 ± 1.0 LUFS` + `4x` oversampled `5 ms` lookahead `-1.0 dBTP` limiter), Pure-Rust `96/128 kbps` Opus (Ogg sidecar + MKV headers) & AAC-LC (`AudioSpecificConfig` + `esds`) verified with `symphonia`/`symphonia-opus`, `0` clippy warnings, ready for **Phase 11 (250-Track Single-Pass Muxer, `0-FD` Subtitles & `qhs probe`)**.
 
 ## Phase Checklist
 - [x] **Pre-Work:** 39/39 Architecture, Deep-Engine & MCP/Agent Decisions locked via `d1.3-ultra` (Rounds 1–5) + Host hardware profiled (`Intel Core i5-6500`, 4 cores, AVX2+FMA, 15 GiB RAM)
@@ -14,7 +14,7 @@
 - [x] **Phase 7:** Golden WER / chrF++ / Timestamp IoU / RTF Precision Gate & Release — verified `2026-12-13` (`phase7_gates` + `qhs-asm-kernels` release bench + `4.0 MiB` stripped `qhs` binary, `0` clippy warnings)
 - [x] **Phase 8:** 3-Stem Separation (`BS-RoFormer`), Diarization (`Pyannote`) & `CanonicalPlate` (`qhs-dsp-vad`, `qhs-dub`) — verified `2026-12-13` (`canonical_plate_test` + Dual-Tap `48 kHz`/`16 kHz` + `prosody` DSP, `0` clippy warnings)
 - [x] **Phase 9:** Config-Driven AI Dubbing (`single` / `specialist_chain`), Critic & Joint-Stereo `WSOLA` (`qhs-dub`, `qhs-dsp-vad`) — verified `2026-12-13` (`dubber_critic_wsola_test` + `wsola` phase-lock/Dirac/440Hz checks, `0` clippy warnings)
-- [ ] **Phase 10:** Studio Mixing, Dubbed-Dialogue Sidechain Ducking & `96/128 kbps` Opus / AAC-LC Encoding (`qhs-dub`)
+- [x] **Phase 10:** Studio Mixing, Dubbed-Dialogue Sidechain Ducking & `96/128 kbps` Opus / AAC-LC Encoding (`qhs-dub`) — verified `2026-12-13` (`mixer_mastering_encoder_test` + EBU R128 `-16 LUFS`/`-1 dBTP` + `symphonia`/`symphonia-opus` decode parity, `0` clippy warnings)
 - [ ] **Phase 11:** 250-Track Single-Pass Muxer (`oxideav-mkv` + `co64` MP4), `0-FD` Subtitles & `qhs probe` (`qhs-mux`, `qhs-subtitle`, `qhs-cli`)
 
 ## Verified Metrics Log

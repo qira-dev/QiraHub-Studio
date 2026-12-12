@@ -210,6 +210,8 @@ dependencies = [
  "qhs-media",
  "serde",
  "serde_json",
+ "symphonia",
+ "symphonia-opus",
  "thiserror 2.0.21",
 ]
 
