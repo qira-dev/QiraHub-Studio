@@ -209,6 +209,8 @@ unsafe fn dot_i8_32(a: *const i8, b: *const i8) -> i32 {
             lateout("r8") _,
             out("ymm0") _,
             out("ymm1") _,
+            out("ymm2") _,
+            out("ymm3") _,
             options(nostack),
         );
     }
@@ -485,10 +487,10 @@ unsafe fn gemm_1x4_q8_0(a: *const BlockQ8_0, b: *const BlockQ8_0, kb: usize, out
             lateout("r9") _,
             lateout("xmm0") _,
             lateout("xmm1") _,
-            lateout("xmm2") _,
-            lateout("xmm3") _,
-            lateout("xmm4") _,
-            lateout("xmm5") _,
+            out("ymm2") _,
+            out("ymm3") _,
+            out("ymm4") _,
+            out("ymm5") _,
             lateout("xmm6") _,
             lateout("xmm8") _,
             lateout("xmm9") _,

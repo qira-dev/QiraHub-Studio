@@ -315,8 +315,8 @@ pub fn write_mkv(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
             current_cluster_seg_pos = w.stream_position().map_err(io_err)? - segment_data_start;
             let mut ts_probe = Vec::with_capacity(16);
             push_uint(&mut ts_probe, ID_TIMESTAMP, item.pts_ticks.max(0) as u64);
-            // Approximate cluster header + timestamp overhead (exact relative offset within cluster payload)
-            current_cluster_header_overhead = 4 + 8 + ts_probe.len() as u64;
+            // Relative byte offset inside the Cluster data payload (after Cluster ID + size VINT).
+            current_cluster_header_overhead = ts_probe.len() as u64;
         }
 
         let base = cluster_start_ticks.unwrap_or(0);

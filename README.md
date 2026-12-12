@@ -270,7 +270,7 @@ cargo test --workspace --locked
 
 ## Model Context Protocol (`qhs mcp`)
 
-`qhs mcp` exposes 6 native tools over `stdio` JSON-RPC 2.0 (or bearer-token-guarded localhost HTTP) with an async FIFO job queue (`sub_start`, `sub_status`, `sub_cancel`, `sub_formats`, `sub_languages`, `models_status`), `0.060 ms` `p99` control-plane latency under 100% 4-core CPU load, and bundled agent assets in [`plugin/`](plugin/).
+`qhs mcp` exposes 6 native tools over `stdio` JSON-RPC 2.0 (or bearer-token-guarded localhost HTTP) with an async FIFO job queue (`sub_probe`, `sub_generate`, `sub_translate_srt`, `sub_status`, `sub_cancel`, `sub_models`), `0.060 ms` `p99` control-plane latency under 100% 4-core CPU load, and bundled agent assets in [`plugin/`](plugin/).
 
 ---
 
