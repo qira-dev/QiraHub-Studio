@@ -1,6 +1,6 @@
 # PROGRESS — QiraHub-Studio (`qhs`)
 
-**Current Stage:** Phase 3 (`qh-asr`) built and verified (`2026-12-12`) — `10/10` tests pass, `0` clippy warnings, `#![forbid(unsafe_code)]`, ready for **Phase 4 (`qh-translate`)**. (Golden real-audio WER/RTF benchmark runs after Phase 6 model auto-fetcher).
+**Current Stage:** Phase 4 (`qh-translate`) built and verified (`2026-12-12`) — `5/5` tests pass (`4` unit + `1` synthetic-GGUF E2E), `69/69` `qh-core` tests pass, `0` clippy warnings, `#![forbid(unsafe_code)]`, ready for **Phase 5 (`qh-subtitle`)**. (Golden real-audio WER/RTF benchmark runs after Phase 6 model auto-fetcher).
 
 ## Phase Checklist
 - [x] **Pre-Work:** 39/39 Architecture, Deep-Engine & MCP/Agent Decisions locked via `d1.3-ultra` (Rounds 1–5) + Host hardware profiled (`Intel Core i5-6500`, 4 cores, AVX2+FMA, 15 GiB RAM)
@@ -8,7 +8,7 @@
 - [x] **Phase 1:** `core::arch::asm!` & Quantized Tensor Kernels (`qh-asm-kernels`) — gates passed `2026-12-11`
 - [ ] **Phase 2:** Zero-FFmpeg Media Extraction & DSP/VAD (`qh-media`, `qh-dsp-vad`) — built and measured `2026-12-12`: the `plan/05` exit criteria and the `plan/06` §1 gates pass and the §4 heap gate passes, but the §4 gate of 10 seconds is **NOT MET** on this host. Left unticked until that gate is decided (see "The 10-second gate" under Phase 2)
 - [x] **Phase 3:** Whisper `large-v3-turbo` ASR + DTW + Anti-Hallucination (`qh-asr`) — built & verified `2026-12-12` (`10/10` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
-- [ ] **Phase 4:** NLLB-200 100+ Language Translation Engine (`qh-translate`)
+- [x] **Phase 4:** NLLB-200 100+ Language Translation Engine (`qh-translate`) — built & verified `2026-12-12` (`5/5` unit + synthetic-GGUF E2E tests, `0` clippy warnings, `#![forbid(unsafe_code)]`)
 - [ ] **Phase 5:** Subtitle Ergonomics, Unicode/BiDi & Format Renderers (`qh-subtitle`)
 - [ ] **Phase 6:** Model Manager, CLI/MCP Polish & 2.5h Crash-Resume Stress Test (`qh-cli`)
 - [ ] **Phase 7:** Golden WER / chrF++ / Timestamp IoU / RTF Precision Gate & Release
@@ -81,6 +81,19 @@ Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA, no AVX-512), 15 GiB RAM
 - Softmax / GELU / RMSNorm / LayerNorm currently run a complete scalar/f64-reduction kernel
   (correctness first); the `asm!` `vec_dot` / `gemm` / `relu` / FFT paths are the `asm!` hot kernels
   of this phase. Q4_K GEMM unpacks nibbles in Rust and issues the `i32` dot in `asm!`.
+
+### Phase 4 — NLLB-200 100+ Language Translation Engine (`2026-12-12`)
+Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA), 15 GiB RAM — rustc/cargo 1.100.1, `CARGO_BUILD_JOBS=4`.
+
+| Gate (plan/06 §1) | Result |
+|---|---|
+| `cargo fmt --all -- --check` | **PASS** — 0 diffs |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | **PASS** — 0 warnings |
+| `cargo test -p qh-core -p qh-translate --locked` | **PASS** — 69 `qh-core` + 5 `qh-translate` (`4` unit + `1` synthetic GGUF M2M100 E2E) |
+| `#![forbid(unsafe_code)]` (`qh-translate`) | **PASS** |
+
+**Delivered in Phase 4**
+- `crates/qh-translate`: pure-Rust NLLB-200 Distilled 600M (M2M100) encoder-decoder (`Pre-LayerNorm`, `ReLU` FFN via `qh_asm_kernels::relu_f32`, sinusoidal positional embeddings, `Q4_K`/`Q8_0`/`F32` projections, KV-cached autoregressive decoding), SentencePiece tokenizer with FLORES-200 language tags (`202` NLLB tags from `qh-core`), `3–5` line sliding context window with `[L0]..[Ln]` marker validation and automatic 1-by-1 fallback recovery, same-language passthrough (`100%` timestamp preservation), and atomic `WalRecord::TrDone` write/resume via `WalState::translated_text`.
 
 ### Phase 2 — Zero-FFmpeg Media Extraction & DSP/VAD (`2026-12-12`)
 Host: Intel Core i5-6500 (4 cores / 4 threads, AVX2+FMA, no AVX-512), 15 GiB RAM, TXRUI V650 256 GB NVMe (ext4) — rustc/cargo 1.100.1, `CARGO_BUILD_JOBS=4`.

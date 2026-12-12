@@ -127,6 +127,13 @@ dependencies = [
 [[package]]
 name = "qh-asr"
 version = "0.1.0"
+dependencies = [
+ "qh-asm-kernels",
+ "qh-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "qh-cli"
@@ -171,6 +178,13 @@ version = "0.1.0"
 [[package]]
 name = "qh-translate"
 version = "0.1.0"
+dependencies = [
+ "qh-asm-kernels",
+ "qh-asr",
+ "qh-core",
+ "serde",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "quote"

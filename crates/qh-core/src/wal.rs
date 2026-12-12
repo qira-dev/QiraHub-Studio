@@ -293,6 +293,11 @@ impl WalState {
         self.tr_done.contains_key(&(lang, seg_id))
     }
 
+    /// Returns the previously persisted translation for `(lang, seg_id)`, if any.
+    pub fn translated_text(&self, lang: NllbLangCode, seg_id: u32) -> Option<&str> {
+        self.tr_done.get(&(lang, seg_id)).map(String::as_str)
+    }
+
     /// The transcribed segments, in ascending id order.
     pub fn master_transcript(&self) -> MasterTranscript {
         MasterTranscript {
