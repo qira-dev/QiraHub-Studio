@@ -238,12 +238,12 @@ where
     let segments = plan_job(&audio_path, &wal_path, cfg.resume, &VadConfig::default())
         .map_err(|e| CliError::Vad(e.to_string()))?;
 
-    let wal_writer = WalWriter::resume(&wal_path)?;
     let wal_state = if cfg.resume {
         WalState::load(&wal_path)?
     } else {
         WalState::default()
     };
+    let wal_writer = WalWriter::resume(&wal_path)?;
 
     // Memory-map `audio.f32` once for zero-copy slice access across physical-core workers.
     let audio_file = File::open(&audio_path)?;
@@ -412,12 +412,12 @@ where
     let segments = plan_job(&audio_path, &wal_path, cfg.resume, &VadConfig::default())
         .map_err(|e| CliError::Vad(e.to_string()))?;
 
-    let wal_writer = WalWriter::resume(&wal_path)?;
     let wal_state = if cfg.resume {
         WalState::load(&wal_path)?
     } else {
         WalState::default()
     };
+    let wal_writer = WalWriter::resume(&wal_path)?;
 
     let audio_file = File::open(&audio_path)?;
     #[allow(unsafe_code)]
