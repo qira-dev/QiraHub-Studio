@@ -1,8 +1,13 @@
-//! Filesystem locations of `qhs` state, resolved through the XDG base directories.
+//! Filesystem locations of `qhs` state across Linux, macOS, and Windows.
 //!
 //! Models live under the data home and job checkpoints under the cache home
-//! (`plan/01`, section 4): `$XDG_DATA_HOME/qhs/models/` and
-//! `$XDG_CACHE_HOME/qhs/jobs/<job key>/wal.jsonl`.
+//! (`plan/01`, section 4):
+//! - Linux: `$XDG_DATA_HOME/qhs/models/` (`$HOME/.local/share`) and
+//!   `$XDG_CACHE_HOME/qhs/jobs/<job key>/wal.jsonl` (`$HOME/.cache`).
+//! - macOS: `$XDG_*` if set, else `$HOME/Library/Application Support/qhs/models/`
+//!   and `$HOME/Library/Caches/qhs/jobs/<job key>/wal.jsonl`.
+//! - Windows: `$XDG_*` if set, else `%APPDATA%\qhs\models` and
+//!   `%LOCALAPPDATA%\qhs\jobs\<job key>\wal.jsonl` (falling back to `%USERPROFILE%`).
 
 use std::{
     ffi::OsString,
@@ -27,12 +32,12 @@ impl BaseDirs {
         Self::resolve(|name| std::env::var_os(name))
     }
 
-    /// The cache home: `$XDG_CACHE_HOME`, or `$HOME/.cache`.
+    /// The cache home: `$XDG_CACHE_HOME`, or the OS-native user cache directory.
     pub fn cache_home(&self) -> &Path {
         &self.cache_home
     }
 
-    /// The data home: `$XDG_DATA_HOME`, or `$HOME/.local/share`.
+    /// The data home: `$XDG_DATA_HOME`, or the OS-native user data directory.
     pub fn data_home(&self) -> &Path {
         &self.data_home
     }
@@ -57,23 +62,16 @@ impl BaseDirs {
 
     fn resolve(get: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
         Ok(Self {
-            cache_home: base_dir("XDG_CACHE_HOME", &get, |home| home.join(".cache"))?,
-            data_home: base_dir("XDG_DATA_HOME", &get, |home| {
-                home.join(".local").join("share")
-            })?,
+            cache_home: resolve_cache_home(&get)?,
+            data_home: resolve_data_home(&get)?,
         })
     }
 }
 
-/// Applies the XDG base directory rules to one variable.
-///
-/// A variable that is unset or empty falls back to a path under `HOME`; a
-/// relative path is rejected as the specification requires.
-fn base_dir(
+fn resolve_xdg_override(
     var: &'static str,
     get: &impl Fn(&str) -> Option<OsString>,
-    default: impl FnOnce(PathBuf) -> PathBuf,
-) -> Result<PathBuf> {
+) -> Result<Option<PathBuf>> {
     if let Some(value) = get(var).filter(|value| !value.is_empty()) {
         let path = PathBuf::from(value);
         if !path.is_absolute() {
@@ -82,14 +80,80 @@ fn base_dir(
                 value: path.display().to_string(),
             });
         }
-        return Ok(path);
+        return Ok(Some(path));
     }
-    let home = get("HOME")
+    Ok(None)
+}
+
+fn resolve_abs_env(var: &str, get: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    get(var)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .ok_or(Error::HomeDirUnset { var })?;
-    Ok(default(home))
+}
+
+fn resolve_cache_home(get: &impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+    if let Some(path) = resolve_xdg_override("XDG_CACHE_HOME", get)? {
+        return Ok(path);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = resolve_abs_env("HOME", get).ok_or(Error::HomeDirUnset {
+            var: "XDG_CACHE_HOME",
+        })?;
+        Ok(home.join("Library").join("Caches"))
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = resolve_abs_env("LOCALAPPDATA", get) {
+            return Ok(local);
+        }
+        let home = resolve_abs_env("USERPROFILE", get)
+            .or_else(|| resolve_abs_env("HOME", get))
+            .ok_or(Error::HomeDirUnset {
+                var: "XDG_CACHE_HOME",
+            })?;
+        Ok(home.join("AppData").join("Local"))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let home = resolve_abs_env("HOME", get).ok_or(Error::HomeDirUnset {
+            var: "XDG_CACHE_HOME",
+        })?;
+        Ok(home.join(".cache"))
+    }
+}
+
+fn resolve_data_home(get: &impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+    if let Some(path) = resolve_xdg_override("XDG_DATA_HOME", get)? {
+        return Ok(path);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = resolve_abs_env("HOME", get).ok_or(Error::HomeDirUnset {
+            var: "XDG_DATA_HOME",
+        })?;
+        Ok(home.join("Library").join("Application Support"))
+    }
+    #[cfg(windows)]
+    {
+        if let Some(roaming) = resolve_abs_env("APPDATA", get) {
+            return Ok(roaming);
+        }
+        let home = resolve_abs_env("USERPROFILE", get)
+            .or_else(|| resolve_abs_env("HOME", get))
+            .ok_or(Error::HomeDirUnset {
+                var: "XDG_DATA_HOME",
+            })?;
+        Ok(home.join("AppData").join("Roaming"))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let home = resolve_abs_env("HOME", get).ok_or(Error::HomeDirUnset {
+            var: "XDG_DATA_HOME",
+        })?;
+        Ok(home.join(".local").join("share"))
+    }
 }
 
 #[cfg(test)]

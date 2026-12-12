@@ -261,6 +261,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_program_that_prints_samples_produces_a_file_and_gets_the_track() {
         // A stand-in for ffmpeg: an executable script that records what it
         // was asked to do beside itself, writes two floats, and exits 0.
@@ -280,13 +281,10 @@ mod tests {
             ),
         )
         .unwrap();
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        #[cfg(not(unix))]
-        return;
         let script = script.to_str().expect("the temporary directory is UTF-8");
         let media = dir.path.join("tone.mkv");
         let out = dir.path.join("out.f32");

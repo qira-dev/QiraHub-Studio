@@ -429,7 +429,7 @@ fn extract_pure_rust(
 /// one piece, only when [`finish`](PcmSink::finish) succeeds; a failed or
 /// killed extraction leaves nothing a resumed job could mistake for audio.
 pub struct PcmSink {
-    file: File,
+    file: Option<File>,
     /// The complete stream.
     path: PathBuf,
     /// Where the samples land until they are complete.
@@ -470,7 +470,7 @@ impl PcmSink {
         let file = File::create(&partial)
             .map_err(|source| Error::file_io("cannot create the PCM cache", &partial, source))?;
         Ok(Self {
-            file,
+            file: Some(file),
             path: path.to_path_buf(),
             partial,
             samples: 0,
@@ -506,9 +506,11 @@ impl PcmSink {
 
     /// Writes the pending samples out.
     fn write_batch(&mut self) -> Result<()> {
-        self.file.write_all(&self.bytes).map_err(|source| {
-            Error::file_io("cannot write the PCM cache", &self.partial, source)
-        })?;
+        if let Some(file) = self.file.as_mut() {
+            file.write_all(&self.bytes).map_err(|source| {
+                Error::file_io("cannot write the PCM cache", &self.partial, source)
+            })?;
+        }
         self.bytes.clear();
         Ok(())
     }
@@ -517,9 +519,12 @@ impl PcmSink {
     /// path. Returns the number of samples written.
     pub fn finish(mut self) -> Result<u64> {
         self.write_batch()?;
-        self.file
-            .sync_all()
-            .map_err(|source| Error::file_io("cannot sync the PCM cache", &self.partial, source))?;
+        if let Some(file) = self.file.take() {
+            file.sync_all().map_err(|source| {
+                Error::file_io("cannot sync the PCM cache", &self.partial, source)
+            })?;
+            // Close the handle before renaming so Windows does not reject it.
+        }
         std::fs::rename(&self.partial, &self.path)
             .map_err(|source| Error::file_io("cannot publish the PCM cache", &self.path, source))?;
         // Make the new directory entry durable along with its contents.
@@ -537,7 +542,8 @@ impl PcmSink {
 
 impl Drop for PcmSink {
     fn drop(&mut self) {
-        // A sink that did not finish leaves no partial file behind.
+        // Close the handle before removing the partial file (required on Windows).
+        self.file.take();
         let _ = std::fs::remove_file(&self.partial);
     }
 }

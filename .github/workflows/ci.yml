@@ -11,21 +11,50 @@ env:
 
 jobs:
   verify:
-    name: Format, Clippy, Test & Zero-C Audit
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (Ubuntu + aarch64 NEON + musl static)
+            os: ubuntu-24.04
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+          - name: Windows (x86_64)
+            os: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install FFmpeg (for test fixture generation)
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get install -y --no-install-recommends ffmpeg musl-tools
 
-      - name: Install Rust toolchain
+      - name: Install FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          refreshenv
+
+      - name: Install Rust toolchain (Linux)
+        if: runner.os == 'Linux'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: aarch64-unknown-linux-gnu
+          targets: aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl
+
+      - name: Install Rust toolchain (macOS / Windows)
+        if: runner.os != 'Linux'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
 
@@ -35,15 +64,25 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Run workspace tests
+      - name: Run workspace tests (Unix)
+        if: runner.os != 'Windows'
         run: cargo test --workspace --locked < /dev/null
 
-      - name: Cross-check aarch64 NEON kernels
+      - name: Run workspace tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cargo test --workspace --locked
+
+      - name: Cross-check aarch64 NEON & musl static (Linux)
+        if: runner.os == 'Linux'
         run: |
           cargo check --workspace --target aarch64-unknown-linux-gnu --locked
           cargo build -p qhs-asm-kernels --target aarch64-unknown-linux-gnu --locked
+          cargo check --workspace --target x86_64-unknown-linux-musl --locked
+          cargo build --release -p qhs-cli --target x86_64-unknown-linux-musl --locked
 
-      - name: Zero-C / FFI dependency audit
+      - name: Zero-C / FFI dependency audit (Unix)
+        if: runner.os != 'Windows'
         run: |
           TREE=$(cargo tree --workspace --edges normal,build --locked)
           if echo "$TREE" | grep -E '(\bcc\b|\bcmake\b|\bbindgen\b|\bpkg-config\b|-sys\b|ffmpeg-sys|whisper-rs|audiopus)'; then
@@ -51,3 +90,14 @@ jobs:
             exit 1
           fi
           echo "Zero-C audit passed."
+
+      - name: Zero-C / FFI dependency audit (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tree = cargo tree --workspace --edges normal,build --locked | Out-String
+          if ($tree -match '(\bcc\b|\bcmake\b|\bbindgen\b|\bpkg-config\b|-sys\b|ffmpeg-sys|whisper-rs|audiopus)') {
+            Write-Error "Forbidden C/FFI dependency detected!"
+            exit 1
+          }
+          Write-Host "Zero-C audit passed."
