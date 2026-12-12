@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 description = "Emotion-preserving AI dubbing engine, 3-stem separation, diarization and CanonicalPlate of qhs"
 
 [dependencies]

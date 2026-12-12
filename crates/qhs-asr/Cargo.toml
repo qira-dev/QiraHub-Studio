@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 description = "Whisper large-v3-turbo ASR over GGUF weights, with DTW word timestamps"
 
 [dependencies]

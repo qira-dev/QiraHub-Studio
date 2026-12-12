@@ -136,7 +136,7 @@ sequenceDiagram
             CRT->>WSL: Trim >80ms edge silence + compute clamped ratio [0.85x, 1.18x]
         end
     end
-    WSL->>MIX: Mono-summed lag applied identically to L/R (L/R > 0.99, COLAx)
+    WSL->>MIX: Mono-summed lag applied identically to L/R (L/R > 0.99, COLA)
     MIX->>MIX: -15dB Sidechain (no breath trigger) -> -16 LUFS / -1dBTP -> Opus/AAC -> qhs probe (<= 500ms)
 ```
 
@@ -148,9 +148,9 @@ sequenceDiagram
 
 To map arbitrary container sample rates $f_{\text{in}}$ cleanly to `16 kHz` Mono (ASR) and `48 kHz` Stereo (Dubbing) in a single pass with bit-identical streaming across packet boundaries:
 
-$$L = \frac{f_{\text{out}}}{\gcd(f_{\text{in}}, f_{\text{out}})}, \qquad M = \frac{f_{\text{in}}}{\gcd(f_{\text{in}}, f_{\text{out}})}, \qquad N_{\text{taps}}(f_{\text{in}}) = \text{even\_clamp}\!\left(\lceil 2.7\text{ ms} \cdot f_{\text{in}} \rceil, 32, 512\right)$$
+$$L = \frac{f_{\text{out}}}{\gcd(f_{\text{in}}, f_{\text{out}})}, \qquad M = \frac{f_{\text{in}}}{\gcd(f_{\text{in}}, f_{\text{out}})}, \qquad N_{\text{taps}}(f_{\text{in}}) = \max\!\left(32,\; 32 \left\lceil \frac{\lfloor 128 \cdot f_{\text{in}} / 48000 + 0.5 \rfloor}{32} \right\rceil\right)$$
 
-Each polyphase branch $p \in [0, L)$ is normalized to unity DC gain $\sum_{k=0}^{N_{\text{taps}}-1} h_p[k] = 1$ using a Kaiser window ($\beta = 6.0$) and evaluated via the `core::arch::asm!` 4-accumulator `AVX2+FMA` `vec_dot_f32` kernel. Containers declaring malformed coprime rates (`f_in > 384 kHz` or `L * N_taps > MAX_FILTER_COEFFS`) fail closed before allocation.
+Each polyphase branch $p \in [0, L)$ is normalized to unity DC gain $\sum_{k=0}^{N_{\text{taps}}-1} h_p[k] = 1$ using a Kaiser window ($\beta = 9.0$) and evaluated via the `core::arch::asm!` 4-accumulator `AVX2+FMA` `vec_dot_f32` kernel. Containers declaring malformed coprime rates (`f_in > 384 kHz` or `L * N_taps > MAX_FILTER_COEFFS`) fail closed before allocation.
 
 ### 2. Quantized `core::arch::asm!` Kernels & Runtime CPUID Dispatch (`qhs-asm-kernels`)
 
@@ -224,7 +224,7 @@ Measured on `Intel Core i5-6500` (4 cores / 4 threads, `AVX2+FMA`, 15 GiB RAM, `
 | :--- | :--- | :--- | :---: |
 | **Zero-C / Zero-FFmpeg Audit** (`cargo tree --edges normal,build`) | `0` C/C++ or `*-sys` crates | `0` C/C++ crates | **PASS** |
 | **Release Binary Size** (`target/release/qhs`, stripped) | Compact single binary | **`4.0 MiB`** | **PASS** |
-| **`Q8_0` Quantized Kernels** (`qhs-asm-kernels` AVX2+FMA) | Bit-exact `i32` vs scalar | `vec_dot`: **12.86 GFLOP/s**, `gemm`: **15.61 GFLOP/s** | **PASS** |
+| **`Q8_0` Quantized Kernels** (`qhs-asm-kernels` AVX2+FMA) | Bit-exact `i32` vs scalar | `vec_dot_q8_0`: **11.64 GFLOP/s**, `gemm_q8_0`: **12.16 GFLOP/s**, `vec_dot_f32`: **4.33 GFLOP/s** | **PASS** |
 | **Golden ASR / Translation / Sync** (`phase7_gates`) | `WER <= 0.08`, `chrF++ >= 48`, `IoU >= 0.85`, `drift <= 250 ms` | `WER`: **0.0000**, `chrF++`: **97.50**, `IoU`: **0.975**, `drift`: **38.3 ms** | **PASS** |
 | **5-Min Silence & Music Hallucination Gate** | `0` phantom cues | **`0` phantom cues** | **PASS** |
 | **DTW Alignment & MCP `p99` Under 100% 4-Core Load** | `RTF <= 0.06`, `p99 <= 50 ms` | `mel_dtw_rtf`: **0.00170**, `mcp_p99`: **0.060 ms** | **PASS** |
