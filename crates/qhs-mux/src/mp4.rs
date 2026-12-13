@@ -191,7 +191,8 @@ pub fn write_mp4(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
         &sub_sizes,
     );
     let mdat_header_size = 16u64; // Always reserve 16-byte largesize header for streaming safety
-    let est_total = ftyp.len() as u64 + probe_moov.len() as u64 + mdat_header_size + mdat_payload_len;
+    let est_total =
+        ftyp.len() as u64 + probe_moov.len() as u64 + mdat_header_size + mdat_payload_len;
     let use_co64 = req.force_co64 || est_total > u64::from(u32::MAX);
 
     let dummy_moov = if use_co64 == req.force_co64 {
@@ -259,7 +260,8 @@ pub fn write_mp4(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
 
     let file_end = w.stream_position().map_err(io_err)?;
     let actual_mdat_size = file_end - mdat_box_start;
-    w.seek(SeekFrom::Start(mdat_box_start + 8)).map_err(io_err)?;
+    w.seek(SeekFrom::Start(mdat_box_start + 8))
+        .map_err(io_err)?;
     w.write_all(&actual_mdat_size.to_be_bytes())
         .map_err(io_err)?;
     w.flush().map_err(io_err)?;
@@ -759,7 +761,11 @@ fn build_subtitle_trak(
 
     let mut trak_i = Vec::new();
     let mut tkhd = build_tkhd(track_id, dur_ms.max(1), 0, 0, false, None);
-    let tkhd_flags: u32 = if s.is_default { 0x0000_0007 } else { 0x0000_0002 };
+    let tkhd_flags: u32 = if s.is_default {
+        0x0000_0007
+    } else {
+        0x0000_0002
+    };
     tkhd[9..12].copy_from_slice(&tkhd_flags.to_be_bytes()[1..4]);
     trak_i.extend_from_slice(&tkhd);
     trak_i.extend_from_slice(&mdia);

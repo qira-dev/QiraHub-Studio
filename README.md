@@ -7,7 +7,7 @@
 *Decodes audio in pure Rust without FFmpeg (`Symphonia` + `symphonia-opus` + ISO-BMFF `elst` timeline), executes quantized `Whisper large-v3-turbo` ASR & `NLLB-200` inference via runtime-dispatched `AVX2+FMA` / `ARM64 NEON` `core::arch::asm!` kernels, builds a once-per-video `CanonicalPlate` (`3-stem` separation, `Pyannote` diarization, `20 Hz` HPF `LUFS`/`pYIN F0`/`RT60` prosody), drives `Single` / `SpecialistChain` dubbing with a `QualityCritic` & Joint-Stereo phase-locked `WSOLA`, masters mixes to EBU R128 (`-16.0 LUFS` / `-1.0 dBTP` `4x`-oversampled lookahead), encodes pure-Rust `96/128 kbps` Opus & AAC-LC, and single-pass muxes `251+` tracks into Matroska (`oxideav-mkv`) or Fast-Start `co64` MP4 with `<= 500 ms` `qhs probe` self-verification.*
 
 [![CI](https://github.com/qira-dev/QiraHub-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/qira-dev/QiraHub-Studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/qira-dev/QiraHub-Studio?color=blue)](https://github.com/qira-dev/QiraHub-Studio/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/github/v/release/qira-dev/QiraHub-Studio?color=blue)](https://github.com/qira-dev/QiraHub-Studio/releases/tag/v2.0.0)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust Edition](https://img.shields.io/badge/Rust-2024_Edition_(1.100)-orange.svg)](Cargo.toml)
 [![Zero-C](https://img.shields.io/badge/Audit-Zero_C%2FC%2B%2B_%7C_Zero_FFmpeg-brightgreen.svg)](#why-qirahub-studio)

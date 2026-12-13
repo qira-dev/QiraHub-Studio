@@ -220,8 +220,12 @@ fn ac3_stereo_and_5_1_decode_native_rate_and_dialnorm() {
     let mut dec_b = Ac3Decoder::new(DecoderMode::CoreBedOnly);
     let mut out_a = AudioFrameBuf::new();
     let mut out_b = AudioFrameBuf::new();
-    dec_a.decode_packet(&f51_a, &mut out_a).expect("decode 5.1 a");
-    dec_b.decode_packet(&f51_b, &mut out_b).expect("decode 5.1 b");
+    dec_a
+        .decode_packet(&f51_a, &mut out_a)
+        .expect("decode 5.1 a");
+    dec_b
+        .decode_packet(&f51_b, &mut out_b)
+        .expect("decode 5.1 b");
 
     assert_eq!(out_a.channels, 6);
     assert_eq!(out_a.speaker_mask, SpeakerMask::SURROUND_5_1);
@@ -236,7 +240,9 @@ fn ac3_stereo_and_5_1_decode_native_rate_and_dialnorm() {
     }
     let mut dec_sw = Ac3Decoder::new(DecoderMode::CoreBedOnly);
     let mut out_sw = AudioFrameBuf::new();
-    dec_sw.decode_packet(&swapped, &mut out_sw).expect("decode 0x770B");
+    dec_sw
+        .decode_packet(&swapped, &mut out_sw)
+        .expect("decode 0x770B");
     assert_eq!(out_a.planes, out_sw.planes);
 }
 

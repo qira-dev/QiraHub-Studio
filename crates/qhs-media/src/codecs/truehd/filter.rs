@@ -65,12 +65,20 @@ impl MlpChannelFilter {
         let iir_ord = iir_coeffs.len().min(MLP_MAX_FILTER_ORDER);
 
         let fir_pred = if fir_ord > 0 {
-            i64_matrix_fir_iir(&fir_coeffs[..fir_ord], &self.fir_state[..fir_ord], frac_bits)
+            i64_matrix_fir_iir(
+                &fir_coeffs[..fir_ord],
+                &self.fir_state[..fir_ord],
+                frac_bits,
+            )
         } else {
             0
         };
         let iir_pred = if iir_ord > 0 {
-            i64_matrix_fir_iir(&iir_coeffs[..iir_ord], &self.iir_state[..iir_ord], frac_bits)
+            i64_matrix_fir_iir(
+                &iir_coeffs[..iir_ord],
+                &self.iir_state[..iir_ord],
+                frac_bits,
+            )
         } else {
             0
         };

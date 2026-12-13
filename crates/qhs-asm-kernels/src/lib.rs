@@ -193,12 +193,7 @@ pub fn qmf_64(
 
 /// 256-tap `wrapping_i32` CDLMS predict + sign-LMS update (WMA Lossless).
 #[must_use]
-pub fn cdlms_256(
-    coeffs: &mut [i32; 256],
-    history: &[i32; 256],
-    residual: i32,
-    shift: u32,
-) -> i32 {
+pub fn cdlms_256(coeffs: &mut [i32; 256], history: &[i32; 256], residual: i32, shift: u32) -> i32 {
     // SAFETY: dispatch selects a kernel matching the host.
     unsafe { (dispatch().cdlms_256)(coeffs, history, residual, shift) }
 }

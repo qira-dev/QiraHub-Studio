@@ -222,13 +222,11 @@ impl SpeakerMask {
         Self::FL | Self::FR | Self::FC | Self::LFE | Self::BL | Self::BR | Self::SL | Self::SR,
     );
     /// 7.1.4 Atmos Bed.
-    pub const ATMOS_7_1_4: Self = Self(
-        Self::SURROUND_7_1.0 | Self::TFL | Self::TFR | Self::TBL | Self::TBR,
-    );
+    pub const ATMOS_7_1_4: Self =
+        Self(Self::SURROUND_7_1.0 | Self::TFL | Self::TFR | Self::TBL | Self::TBR);
     /// 9.1.6 Atmos Bed (16 channels).
-    pub const ATMOS_9_1_6: Self = Self(
-        Self::ATMOS_7_1_4.0 | Self::FLC | Self::FRC | Self::TSL | Self::TSR,
-    );
+    pub const ATMOS_9_1_6: Self =
+        Self(Self::ATMOS_7_1_4.0 | Self::FLC | Self::FRC | Self::TSL | Self::TSR);
 
     /// Number of active speaker channels in the mask.
     #[must_use]

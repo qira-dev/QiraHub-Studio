@@ -42,12 +42,7 @@ pub struct XllFrame {
 pub struct XllFallbackError;
 
 /// Applies `i64` adaptive LPC prediction (`0 LSB` bit-exact) using `qhs_asm_kernels::i64_matrix_fir_iir`.
-pub fn xll_lpc_reconstruct(
-    residuals: &[i32],
-    lpc_coeffs: &[i32],
-    frac_bits: u32,
-    out: &mut [i32],
-) {
+pub fn xll_lpc_reconstruct(residuals: &[i32], lpc_coeffs: &[i32], frac_bits: u32, out: &mut [i32]) {
     let order = lpc_coeffs.len().min(XLL_MAX_LPC_ORDER);
     let len = residuals.len().min(out.len());
     let mut history = [0i32; XLL_MAX_LPC_ORDER];

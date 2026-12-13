@@ -267,12 +267,8 @@ fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child, depth: usize) -> io::R
                             track.handler = fourcc(&body, 8);
                         }
                     }
-                    b"minf" => children_depth(
-                        reader,
-                        media.lo,
-                        media.end,
-                        d2 + 1,
-                        |reader, minf, d3| {
+                    b"minf" => {
+                        children_depth(reader, media.lo, media.end, d2 + 1, |reader, minf, d3| {
                             if minf.kind == *b"stbl" {
                                 children_depth(
                                     reader,
@@ -292,8 +288,8 @@ fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child, depth: usize) -> io::R
                                 )?;
                             }
                             Ok(())
-                        },
-                    )?,
+                        })?
+                    }
                     _ => {}
                 }
                 Ok(())
@@ -333,10 +329,13 @@ pub fn parse_ctts(body: &[u8]) -> Vec<(u32, i32)> {
     let Some(count_bytes) = body.get(4..8) else {
         return Vec::new();
     };
-    let count =
-        (u32::from_be_bytes([count_bytes[0], count_bytes[1], count_bytes[2], count_bytes[3]])
-            as usize)
-            .min(1_000_000);
+    let count = (u32::from_be_bytes([
+        count_bytes[0],
+        count_bytes[1],
+        count_bytes[2],
+        count_bytes[3],
+    ]) as usize)
+        .min(1_000_000);
     let version = body.first().copied().unwrap_or(0);
     let mut out = Vec::with_capacity(count.min(4096));
     for i in 0..count {
@@ -361,10 +360,13 @@ pub fn parse_stco_or_co64(fourcc: &[u8; 4], body: &[u8]) -> Vec<u64> {
     let Some(count_bytes) = body.get(4..8) else {
         return Vec::new();
     };
-    let count =
-        (u32::from_be_bytes([count_bytes[0], count_bytes[1], count_bytes[2], count_bytes[3]])
-            as usize)
-            .min(1_000_000);
+    let count = (u32::from_be_bytes([
+        count_bytes[0],
+        count_bytes[1],
+        count_bytes[2],
+        count_bytes[3],
+    ]) as usize)
+        .min(1_000_000);
     let mut out = Vec::with_capacity(count.min(4096));
     if fourcc == b"co64" {
         for i in 0..count {
@@ -1173,8 +1175,13 @@ mod tests {
         for _ in 0..35 {
             nested = box_(b"moov", &nested);
         }
-        let err = validate_box_depth(&mut Cursor::new(nested.as_slice()), 0, nested.len() as u64, 1)
-            .expect_err("depth > 32 must fail closed");
+        let err = validate_box_depth(
+            &mut Cursor::new(nested.as_slice()),
+            0,
+            nested.len() as u64,
+            1,
+        )
+        .expect_err("depth > 32 must fail closed");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 

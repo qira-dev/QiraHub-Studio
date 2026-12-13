@@ -134,13 +134,15 @@ pub fn unpack_mkv_block(
         _ => MkvLacing::Ebml,
     };
 
-    let pts_ns = (cluster_ts_ticks + i64::from(rel_ts))
-        .saturating_mul(timecode_scale_ns as i64);
+    let pts_ns = (cluster_ts_ticks + i64::from(rel_ts)).saturating_mul(timecode_scale_ns as i64);
 
     if block.len() > MAX_VIDEO_PACKET_SCRATCH {
         return Err(demux_err(
             "<mkv>",
-            format!("MKV block exceeds 64 MiB scratch cap ({} bytes)", block.len()),
+            format!(
+                "MKV block exceeds 64 MiB scratch cap ({} bytes)",
+                block.len()
+            ),
         ));
     }
 
@@ -336,8 +338,12 @@ pub fn parse_block_group(
     let Some(raw_block) = block_slice else {
         return Ok(Vec::new());
     };
-    let (track_num, pts_ns, is_keyframe, frames) =
-        unpack_mkv_block(raw_block, cluster_ts_ticks, timecode_scale_ns, stripped_header)?;
+    let (track_num, pts_ns, is_keyframe, frames) = unpack_mkv_block(
+        raw_block,
+        cluster_ts_ticks,
+        timecode_scale_ns,
+        stripped_header,
+    )?;
     let frame_dur = if frames.is_empty() {
         0
     } else {
@@ -353,7 +359,11 @@ pub fn parse_block_group(
             duration_ns: frame_dur,
             is_keyframe: is_keyframe && i == 0,
             discard_padding_ns: if i == 0 { discard_padding_ns } else { 0 },
-            block_additions: if i == 0 { additions.clone() } else { Vec::new() },
+            block_additions: if i == 0 {
+                additions.clone()
+            } else {
+                Vec::new()
+            },
             data,
         })
         .collect())

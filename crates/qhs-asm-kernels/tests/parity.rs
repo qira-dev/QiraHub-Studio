@@ -724,8 +724,7 @@ fn qmf_32_and_64_match_scalar_within_1e6() {
 #[test]
 fn cdlms_256_and_i64_matrix_have_0_lsb_integer_parity() {
     let mut rng = Rng::new(0xCD1A5);
-    let mut coeffs_simd: [i32; 256] =
-        core::array::from_fn(|_| (rng.next_u64() as i32) >> 12);
+    let mut coeffs_simd: [i32; 256] = core::array::from_fn(|_| (rng.next_u64() as i32) >> 12);
     let mut coeffs_scal = coeffs_simd;
     let history: [i32; 256] = core::array::from_fn(|i| {
         if i % 17 == 0 {
@@ -737,7 +736,8 @@ fn cdlms_256_and_i64_matrix_have_0_lsb_integer_parity() {
 
     for &res in &[123i32, -456, 0, i32::MAX / 4, i32::MIN / 4] {
         let got = cdlms_256(&mut coeffs_simd, &history, res, 8);
-        let want = lossless_int::cdlms_predict_update_256_scalar(&mut coeffs_scal, &history, res, 8);
+        let want =
+            lossless_int::cdlms_predict_update_256_scalar(&mut coeffs_scal, &history, res, 8);
         assert_eq!(got, want, "cdlms_256 sample mismatch");
         assert_eq!(coeffs_simd, coeffs_scal, "cdlms_256 coeffs mismatch");
     }
@@ -746,8 +746,7 @@ fn cdlms_256_and_i64_matrix_have_0_lsb_integer_parity() {
     if dispatch().caps.sse41 {
         let mut coeffs_sse = coeffs_scal;
         // SAFETY: guarded by `caps.sse41`.
-        let got_sse =
-            unsafe { x86_64::cdlms_256_sse41(&mut coeffs_sse, &history, -99, 7) };
+        let got_sse = unsafe { x86_64::cdlms_256_sse41(&mut coeffs_sse, &history, -99, 7) };
         let want_sse =
             lossless_int::cdlms_predict_update_256_scalar(&mut coeffs_scal, &history, -99, 7);
         assert_eq!(got_sse, want_sse);
@@ -871,4 +870,3 @@ fn r128_kweight_and_true_peak_match_scalar_within_1e6() {
         "true_peak_4x: {tp_simd} vs {tp_scal}"
     );
 }
-

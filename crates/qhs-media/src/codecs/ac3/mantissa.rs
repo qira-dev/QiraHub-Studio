@@ -70,8 +70,8 @@ impl DitherLfsr {
     /// Advances the LFSR and returns a signed normalized dither sample in `[-0.7071, +0.7071]`.
     #[inline]
     pub fn next_sample(&mut self) -> f32 {
-        let bit = ((self.state >> 15) ^ (self.state >> 13) ^ (self.state >> 12) ^ (self.state >> 10))
-            & 1;
+        let bit =
+            ((self.state >> 15) ^ (self.state >> 13) ^ (self.state >> 12) ^ (self.state >> 10)) & 1;
         self.state = (self.state << 1) | bit;
         // Signed 16-bit -> normalized * 1/sqrt(2)
         let s = self.state as i16;

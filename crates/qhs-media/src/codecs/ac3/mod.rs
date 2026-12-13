@@ -140,7 +140,13 @@ impl Ac3Decoder {
                 for ch in 0..usize::from(hdr.channels) {
                     spec.fill(0.0);
                     let blksw = if ch < nfbw { self.blksw[ch] } else { false };
-                    synth_block(&spec, blksw, &self.windows, &mut self.imdct_ch[ch], &mut time_blk);
+                    synth_block(
+                        &spec,
+                        blksw,
+                        &self.windows,
+                        &mut self.imdct_ch[ch],
+                        &mut time_blk,
+                    );
                     let start = blk * AC3_BLOCK_SAMPLES;
                     out.planes[ch][start..start + AC3_BLOCK_SAMPLES].copy_from_slice(&time_blk);
                 }
@@ -239,7 +245,15 @@ impl Ac3Decoder {
             if hdr.lfeon && lfe_exp_str != ExpStrategy::Reuse {
                 let absexp = r.read_bits(4).unwrap_or(0) as u8;
                 let lfe_idx = nfbw;
-                let _ = unpack_exponents(&mut r, lfe_exp_str, 2, absexp, 0, 7, &mut self.exps[lfe_idx]);
+                let _ = unpack_exponents(
+                    &mut r,
+                    lfe_exp_str,
+                    2,
+                    absexp,
+                    0,
+                    7,
+                    &mut self.exps[lfe_idx],
+                );
                 self.bap_dirty[lfe_idx] = true;
             }
 
@@ -352,7 +366,8 @@ impl Ac3Decoder {
                 match parse_emdf_joc(emdf) {
                     Ok((oamd, _tail)) => {
                         self.meta.codec = AudioCodecProfile::Eac3AtmosJoc;
-                        self.joc_state.process_frame(&oamd, &mut out.planes, total_frames);
+                        self.joc_state
+                            .process_frame(&oamd, &mut out.planes, total_frames);
                     }
                     Err(_) => {
                         // EMDF / JOC CRC or parse failure -> clean fallback to Core Bed (`q014`)

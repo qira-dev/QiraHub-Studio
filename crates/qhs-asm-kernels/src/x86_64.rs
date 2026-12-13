@@ -1253,12 +1253,7 @@ pub unsafe fn fft_r2c(input: &[f32], out_re: &mut [f32], out_im: &mut [f32]) {
 /// # Safety
 /// The host must support `avx2`, `fma`.
 #[target_feature(enable = "avx2,fma")]
-pub unsafe fn imdct_window_ola(
-    spec: &[f32],
-    window: &[f32],
-    overlap: &mut [f32],
-    out: &mut [f32],
-) {
+pub unsafe fn imdct_window_ola(spec: &[f32], window: &[f32], overlap: &mut [f32], out: &mut [f32]) {
     use core::arch::x86_64::*;
     use core::f64::consts::PI;
 
@@ -1814,19 +1809,31 @@ pub unsafe fn r128_kweight_8ch_sse41(
         for frame in frames.iter_mut() {
             let x_lo = _mm_loadu_ps(frame.as_ptr());
             let y1_lo = _mm_add_ps(_mm_mul_ps(b0_1, x_lo), z1_1_lo);
-            z1_1_lo = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_1, x_lo), _mm_mul_ps(a1_1, y1_lo)), z2_1_lo);
+            z1_1_lo = _mm_add_ps(
+                _mm_add_ps(_mm_mul_ps(b1_1, x_lo), _mm_mul_ps(a1_1, y1_lo)),
+                z2_1_lo,
+            );
             z2_1_lo = _mm_add_ps(_mm_mul_ps(b2_1, x_lo), _mm_mul_ps(a2_1, y1_lo));
             let y2_lo = _mm_add_ps(_mm_mul_ps(b0_2, y1_lo), z1_2_lo);
-            z1_2_lo = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_2, y1_lo), _mm_mul_ps(a1_2, y2_lo)), z2_2_lo);
+            z1_2_lo = _mm_add_ps(
+                _mm_add_ps(_mm_mul_ps(b1_2, y1_lo), _mm_mul_ps(a1_2, y2_lo)),
+                z2_2_lo,
+            );
             z2_2_lo = _mm_add_ps(_mm_mul_ps(b2_2, y1_lo), _mm_mul_ps(a2_2, y2_lo));
             _mm_storeu_ps(frame.as_mut_ptr(), y2_lo);
 
             let x_hi = _mm_loadu_ps(frame.as_ptr().add(4));
             let y1_hi = _mm_add_ps(_mm_mul_ps(b0_1, x_hi), z1_1_hi);
-            z1_1_hi = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_1, x_hi), _mm_mul_ps(a1_1, y1_hi)), z2_1_hi);
+            z1_1_hi = _mm_add_ps(
+                _mm_add_ps(_mm_mul_ps(b1_1, x_hi), _mm_mul_ps(a1_1, y1_hi)),
+                z2_1_hi,
+            );
             z2_1_hi = _mm_add_ps(_mm_mul_ps(b2_1, x_hi), _mm_mul_ps(a2_1, y1_hi));
             let y2_hi = _mm_add_ps(_mm_mul_ps(b0_2, y1_hi), z1_2_hi);
-            z1_2_hi = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_2, y1_hi), _mm_mul_ps(a1_2, y2_hi)), z2_2_hi);
+            z1_2_hi = _mm_add_ps(
+                _mm_add_ps(_mm_mul_ps(b1_2, y1_hi), _mm_mul_ps(a1_2, y2_hi)),
+                z2_2_hi,
+            );
             z2_2_hi = _mm_add_ps(_mm_mul_ps(b2_2, y1_hi), _mm_mul_ps(a2_2, y2_hi));
             _mm_storeu_ps(frame.as_mut_ptr().add(4), y2_hi);
         }

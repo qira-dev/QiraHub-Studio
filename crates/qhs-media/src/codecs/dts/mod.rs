@@ -95,7 +95,13 @@ impl DtsDecoder {
         let hdr = parse_dts_core_header(norm)?;
 
         let core_frames = hdr.num_blocks * DTS_BLOCK_SAMPLES;
-        out.prepare(hdr.channels, core_frames, hdr.sample_rate, hdr.speaker_mask, None);
+        out.prepare(
+            hdr.channels,
+            core_frames,
+            hdr.sample_rate,
+            hdr.speaker_mask,
+            None,
+        );
 
         let mut r = MsbBitReader::new(&norm[..hdr.frame_bytes]);
         let _ = r.skip_bits(hdr.audio_bit_offset);
@@ -125,7 +131,9 @@ impl DtsDecoder {
             out.speaker_mask = ext_mask;
         }
 
-        if self.mode == DecoderMode::FullAtmosJoc && let Some(pos) = xll_pos {
+        if self.mode == DecoderMode::FullAtmosJoc
+            && let Some(pos) = xll_pos
+        {
             match decode_xll_frame(&tail[pos..]) {
                 Ok(xll) => {
                     has_xll = true;

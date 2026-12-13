@@ -219,7 +219,7 @@ mod tests {
         let mut v = [
             1.5f32,
             -2.25,
-            f32::from_bits(1), // smallest positive subnormal
+            f32::from_bits(1),           // smallest positive subnormal
             f32::from_bits(0x8000_0001), // negative subnormal
             f32::NAN,
             f32::INFINITY,

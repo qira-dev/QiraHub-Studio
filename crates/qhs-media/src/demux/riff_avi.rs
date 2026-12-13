@@ -41,9 +41,8 @@ pub fn parse_avi_movi_chunks(movi: &[u8]) -> Result<Vec<DemuxedPacket>> {
     let mut idx = 0i64;
     while pos + 8 <= movi.len() {
         let fourcc = [movi[pos], movi[pos + 1], movi[pos + 2], movi[pos + 3]];
-        let sz =
-            u32::from_le_bytes([movi[pos + 4], movi[pos + 5], movi[pos + 6], movi[pos + 7]])
-                as usize;
+        let sz = u32::from_le_bytes([movi[pos + 4], movi[pos + 5], movi[pos + 6], movi[pos + 7]])
+            as usize;
         pos += 8;
         if sz > MAX_VIDEO_PACKET_SCRATCH {
             return Err(demux_err("<avi>", "AVI chunk exceeds 64 MiB cap"));

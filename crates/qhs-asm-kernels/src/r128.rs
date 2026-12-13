@@ -23,8 +23,7 @@ pub const R128_STAGE1_COEFFS_48K: [f32; 5] = [
     0.732_480_8,
 ];
 /// Stage 2 RLB high-pass coefficients `[b0, b1, b2, a1, a2]` at 48 kHz.
-pub const R128_STAGE2_COEFFS_48K: [f32; 5] =
-    [1.0, -2.0, 1.0, -1.990_047_5, 0.990_072_25];
+pub const R128_STAGE2_COEFFS_48K: [f32; 5] = [1.0, -2.0, 1.0, -1.990_047_5, 0.990_072_25];
 
 /// Standard 48-tap (4 phases x 12 taps) ITU-R BS.1770-4 TruePeak 4x polyphase FIR coefficients.
 pub const TRUE_PEAK_4X_TAPS: [[f32; 12]; 4] = [

@@ -148,7 +148,8 @@ pub fn decode_dts_core_blocks(
             subbands.fill(0.0);
             // Read active subband quantized samples when bitstream has remaining data.
             if r.bits_remaining() >= 16 {
-                let active_bands = (r.read_bits(5).unwrap_or(8) as usize).clamp(1, DTS_NUM_SUBBANDS);
+                let active_bands =
+                    (r.read_bits(5).unwrap_or(8) as usize).clamp(1, DTS_NUM_SUBBANDS);
                 for sb in subbands.iter_mut().take(active_bands) {
                     if r.bits_remaining() < 8 {
                         break;

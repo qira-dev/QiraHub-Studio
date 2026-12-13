@@ -1001,12 +1001,7 @@ pub unsafe fn fft_r2c(input: &[f32], out_re: &mut [f32], out_im: &mut [f32]) {
 /// # Safety
 /// Always available on `aarch64`.
 #[target_feature(enable = "neon")]
-pub unsafe fn imdct_window_ola(
-    spec: &[f32],
-    window: &[f32],
-    overlap: &mut [f32],
-    out: &mut [f32],
-) {
+pub unsafe fn imdct_window_ola(spec: &[f32], window: &[f32], overlap: &mut [f32], out: &mut [f32]) {
     use core::arch::aarch64::*;
     use core::f64::consts::PI;
 

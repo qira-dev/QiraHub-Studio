@@ -66,9 +66,15 @@ pub fn parse_exss_header(exss_slice: &[u8]) -> Option<ExssHeader> {
         (1, 1)
     };
 
-    let has_x96 = exss_slice.windows(4).any(|w| w == DTS_SYNC_X96.to_be_bytes());
-    let has_xbr = exss_slice.windows(4).any(|w| w == DTS_SYNC_XBR.to_be_bytes());
-    let has_xxch = exss_slice.windows(4).any(|w| w == DTS_SYNC_XXCH.to_be_bytes());
+    let has_x96 = exss_slice
+        .windows(4)
+        .any(|w| w == DTS_SYNC_X96.to_be_bytes());
+    let has_xbr = exss_slice
+        .windows(4)
+        .any(|w| w == DTS_SYNC_XBR.to_be_bytes());
+    let has_xxch = exss_slice
+        .windows(4)
+        .any(|w| w == DTS_SYNC_XXCH.to_be_bytes());
     let has_xll = exss_slice
         .windows(4)
         .any(|w| w == crate::codecs::dts::sync::DTS_SYNC_XLL.to_be_bytes());

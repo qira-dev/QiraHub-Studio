@@ -94,11 +94,7 @@ pub fn parse_major_sync(pkt: &[u8]) -> Result<(TrueHdMajorSync, usize)> {
     let _ = r.read_bits(4);
     let chan_raw = r.read_bits(4).unwrap_or(6) as u8;
     let quant_bits = r.read_bits(4).unwrap_or(0);
-    let bit_depth = if is_truehd || quant_bits > 0 {
-        24
-    } else {
-        16
-    };
+    let bit_depth = if is_truehd || quant_bits > 0 { 24 } else { 16 };
     let _ = r.read_bits(32);
     let is_vbr = r.read_bits(1).unwrap_or(u32::from(is_truehd)) != 0;
     let _peak_data_rate = r.read_bits(15).unwrap_or(0);

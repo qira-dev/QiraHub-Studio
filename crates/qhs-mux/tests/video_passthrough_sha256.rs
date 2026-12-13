@@ -151,10 +151,7 @@ fn video_passthrough_sha256_dolby_vision_hdr10_plus_and_hlg() {
         effective_start_ns: 0,
         codec_private: vec![1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         rotation_matrix: None,
-        hdr_atoms: vec![
-            ("dvcC".to_owned(), dvcc),
-            ("colr".to_owned(), hlg_colr),
-        ],
+        hdr_atoms: vec![("dvcC".to_owned(), dvcc), ("colr".to_owned(), hlg_colr)],
         packets: in_packets.to_vec(),
     };
     assert_eq!(video.hdr_format(), HdrFormat::DolbyVision);
@@ -179,7 +176,10 @@ fn video_passthrough_sha256_dolby_vision_hdr10_plus_and_hlg() {
     let out_pkts = extract_mkv_track1_packets(&mkv_out);
     assert_eq!(out_pkts.len(), 2);
     let out_sha = sha256_packets(out_pkts.iter().map(|p| p.as_slice()));
-    assert_eq!(out_sha, in_sha, "video passthrough must be 100% SHA-256 bit-identical");
+    assert_eq!(
+        out_sha, in_sha,
+        "video passthrough must be 100% SHA-256 bit-identical"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

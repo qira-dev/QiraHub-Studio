@@ -230,7 +230,11 @@ impl<'a> LsbBitReader<'a> {
         if self.bits_in_buf < n {
             return None;
         }
-        let mask = if n == 32 { u64::MAX >> 32 } else { (1u64 << n) - 1 };
+        let mask = if n == 32 {
+            u64::MAX >> 32
+        } else {
+            (1u64 << n) - 1
+        };
         Some((self.bit_buf & mask) as u32)
     }
 

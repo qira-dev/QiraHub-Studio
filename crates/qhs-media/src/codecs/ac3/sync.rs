@@ -89,7 +89,9 @@ pub const fn speaker_mask_from_acmod(acmod: u8, lfeon: bool) -> SpeakerMask {
         4 => SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::BL,
         5 => SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::FC | SpeakerMask::BL,
         6 => SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::BL | SpeakerMask::BR,
-        _ => SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::FC | SpeakerMask::BL | SpeakerMask::BR,
+        _ => {
+            SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::FC | SpeakerMask::BL | SpeakerMask::BR
+        }
     };
     SpeakerMask(if lfeon { base | SpeakerMask::LFE } else { base })
 }
@@ -152,7 +154,10 @@ fn decode_err(detail: impl Into<String>) -> Error {
 /// Normalizes `0x770B` byte-swapped frames into `scratch` and returns a big-endian slice.
 pub fn normalize_byte_order<'a>(pkt: &'a [u8], scratch: &'a mut Vec<u8>) -> Result<&'a [u8]> {
     if pkt.len() < 8 {
-        return Err(decode_err(format!("packet too short ({} bytes)", pkt.len())));
+        return Err(decode_err(format!(
+            "packet too short ({} bytes)",
+            pkt.len()
+        )));
     }
     let sync = u16::from_be_bytes([pkt[0], pkt[1]]);
     if sync == SYNCWORD_BE {
@@ -182,7 +187,9 @@ pub fn parse_frame_header(frame: &[u8]) -> Result<Ac3FrameHeader> {
     }
     let sync = u16::from_be_bytes([frame[0], frame[1]]);
     if sync != SYNCWORD_BE {
-        return Err(decode_err(format!("expected syncword 0x0B77, got 0x{sync:04X}")));
+        return Err(decode_err(format!(
+            "expected syncword 0x0B77, got 0x{sync:04X}"
+        )));
     }
 
     let bsid = frame[5] >> 3;

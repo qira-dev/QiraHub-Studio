@@ -248,12 +248,7 @@ fn an_audio_track_index_beyond_the_file_is_rejected() {
     let dir = TempDir::new("track-oob");
     let src = dir.path().join("one.wav");
     write_wav_s16(&src, 16_000, 1, &sine_s16(16_000, 440.0, 0.2, 0.5));
-    let err = extract_pcm(
-        &src,
-        &dir.path().join("out.f32"),
-        &with_track(Some(3)),
-    )
-    .unwrap_err();
+    let err = extract_pcm(&src, &dir.path().join("out.f32"), &with_track(Some(3))).unwrap_err();
     assert_eq!(
         err.to_string(),
         "audio track 3 does not exist in `".to_owned()

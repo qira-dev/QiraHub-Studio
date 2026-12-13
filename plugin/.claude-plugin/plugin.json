@@ -1,6 +1,6 @@
 {
   "name": "qhs",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "description": "QiraHub-Studio Pure-Rust Offline Subtitle & AI Media Engine",
   "author": "QiraHub-Studio",
   "mcpServers": "./mcp_config.json",

@@ -84,7 +84,10 @@ pub fn normalize_dts_bitstream<'a>(
     scratch: &'a mut Vec<u8>,
 ) -> Result<(&'a [u8], DtsPacking)> {
     if pkt.len() < 8 {
-        return Err(decode_err(format!("DTS packet too short ({} bytes)", pkt.len())));
+        return Err(decode_err(format!(
+            "DTS packet too short ({} bytes)",
+            pkt.len()
+        )));
     }
     let sync = u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]);
     let packing = match sync {
@@ -145,11 +148,7 @@ pub const fn dts_speaker_mask(amode: u8, lfe: bool) -> (SpeakerMask, u8) {
         6 | 7 => SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::BL,
         8 => SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::FC | SpeakerMask::BL,
         _ => {
-            SpeakerMask::FL
-                | SpeakerMask::FR
-                | SpeakerMask::FC
-                | SpeakerMask::BL
-                | SpeakerMask::BR
+            SpeakerMask::FL | SpeakerMask::FR | SpeakerMask::FC | SpeakerMask::BL | SpeakerMask::BR
         }
     };
     let mask = SpeakerMask(if lfe { base | SpeakerMask::LFE } else { base });
@@ -241,7 +240,12 @@ pub fn find_extension_sync(tail: &[u8], target_sync: u32) -> Option<usize> {
 
 /// Classifies the DTS codec profile based on detected extensions.
 #[must_use]
-pub const fn classify_dts_profile(has_xll: bool, has_x96: bool, has_xxch: bool, has_xbr: bool) -> AudioCodecProfile {
+pub const fn classify_dts_profile(
+    has_xll: bool,
+    has_x96: bool,
+    has_xxch: bool,
+    has_xbr: bool,
+) -> AudioCodecProfile {
     if has_xll {
         AudioCodecProfile::DtsHdMa
     } else if has_xbr || has_xxch {

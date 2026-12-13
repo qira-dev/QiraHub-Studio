@@ -304,10 +304,7 @@ fn dts_xll_48k_96k_band_separation_p2_105_and_0_lsb_crc_fallback() {
     let frame_96 = decode_xll_frame(&xll_96).expect("decode 96k xll");
     assert_eq!(frame_96.num_freq_bands, 2);
     assert_eq!(frame_96.band0.channels, 6);
-    assert_eq!(
-        frame_96.band1.as_ref().expect("band1").channels,
-        8
-    );
+    assert_eq!(frame_96.band1.as_ref().expect("band1").channels, 8);
 
     // 3. Combined Core + XLL 96 kHz native output + corrupted CRC fallback
     let core = build_dts_core_frame(13, 9, true);
@@ -326,7 +323,9 @@ fn dts_xll_48k_96k_band_separation_p2_105_and_0_lsb_crc_fallback() {
     pkt_bad.extend_from_slice(&xll_bad);
     let mut dec_fb = DtsDecoder::new(DecoderMode::FullAtmosJoc);
     let mut out_fb = AudioFrameBuf::new();
-    let st_fb = dec_fb.decode_packet(&pkt_bad, &mut out_fb).expect("fallback");
+    let st_fb = dec_fb
+        .decode_packet(&pkt_bad, &mut out_fb)
+        .expect("fallback");
     assert_eq!(st_fb, DecodeStatus::FallbackToCoreBed);
     assert_eq!(dec_fb.track_meta().codec, AudioCodecProfile::DtsCore);
 }
@@ -338,7 +337,9 @@ fn truehd_vbr_vs_mlp_cbr_p2_220_and_atmos_16ch_native_rate() {
 
     let mut dec_full = TrueHdDecoder::new(DecoderMode::FullAtmosJoc);
     let mut out_full = AudioFrameBuf::new();
-    let st = dec_full.decode_packet(&thd_192, &mut out_full).expect("thd 192k");
+    let st = dec_full
+        .decode_packet(&thd_192, &mut out_full)
+        .expect("thd 192k");
     assert_eq!(st, DecodeStatus::Decoded { frames: 160 });
     assert_eq!(out_full.sample_rate, 192_000);
     assert_eq!(out_full.channels, 16);
@@ -353,17 +354,23 @@ fn truehd_vbr_vs_mlp_cbr_p2_220_and_atmos_16ch_native_rate() {
 
     let mut dec_bed = TrueHdDecoder::new(DecoderMode::CoreBedOnly);
     let mut out_bed = AudioFrameBuf::new();
-    dec_bed.decode_packet(&thd_192, &mut out_bed).expect("thd bed");
+    dec_bed
+        .decode_packet(&thd_192, &mut out_bed)
+        .expect("thd bed");
     assert_eq!(out_bed.channels, 8);
 
     let mut dec_mlp = TrueHdDecoder::new(DecoderMode::CoreBedOnly);
     let mut out_mlp = AudioFrameBuf::new();
-    dec_mlp.decode_packet(&mlp_48, &mut out_mlp).expect("mlp 48k");
+    dec_mlp
+        .decode_packet(&mlp_48, &mut out_mlp)
+        .expect("mlp 48k");
     assert_eq!(out_mlp.sample_rate, 48_000);
     assert_eq!(dec_mlp.track_meta().codec, AudioCodecProfile::Mlp);
     assert_eq!(
         dec_mlp.last_timing(),
-        Some(AccessUnitTiming::MlpCbr { cbr_cadence: 0x0080 })
+        Some(AccessUnitTiming::MlpCbr {
+            cbr_cadence: 0x0080
+        })
     );
 
     // Lossless check deterministic verification
@@ -412,7 +419,13 @@ fn wma_lossless_0_lsb_cdlms_and_lossy_v1_v2_pro_native_rate() {
     let mut r_chk = LsbBitReader::new(&wl_bytes);
     let mut dummy_state = [Default::default()];
     let mut dummy_out = [Vec::new()];
-    decode_wma_lossless_frame(&mut r_chk, 1, residuals.len(), &mut dummy_state, &mut dummy_out);
+    decode_wma_lossless_frame(
+        &mut r_chk,
+        1,
+        residuals.len(),
+        &mut dummy_state,
+        &mut dummy_out,
+    );
     assert_eq!(dummy_out[0], oracle);
 
     // 3. WMA v1 / v2 / Pro lossy + 64 KiB reservoir + 10-order LSP-to-LPC

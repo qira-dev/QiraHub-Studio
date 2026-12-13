@@ -68,7 +68,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != v* ]]; then
-            TAG="v0.2.0"
+            TAG="v2.0.0"
           fi
           NAME="qhs-${TAG}-${{ matrix.asset }}"
           STAGE="dist/${NAME}"
@@ -91,7 +91,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          if (-not $tag.StartsWith("v")) { $tag = "v0.2.0" }
+          if (-not $tag.StartsWith("v")) { $tag = "v2.0.0" }
           $name = "qhs-$tag-${{ matrix.asset }}"
           $stage = "dist\$name"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
