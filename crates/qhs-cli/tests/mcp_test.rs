@@ -37,18 +37,60 @@ fn mcp_schemas_resources_and_control_plane_latency_under_cpu_load() {
     let model_dir = temp_dir("mcp-models");
     let server = McpServer::new(Some(model_dir.clone()), Some(cache_dir.clone()));
 
-    // Verify all 6 tools enforce `additionalProperties: false`.
+    // Verify all 10 tools enforce `additionalProperties: false` and explicit `required` arrays.
     let schemas = tool_schemas();
-    assert_eq!(schemas.len(), 6);
+    assert_eq!(schemas.len(), 10);
     for tool in &schemas {
         assert_eq!(tool["inputSchema"]["additionalProperties"], json!(false));
+        assert!(tool["inputSchema"]["required"].is_array());
     }
 
-    // Verify `initialize`, `resources/list`, `resources/read` (`sub://languages`, `sub://capabilities`).
+    // Verify `initialize` reports version 2.0.0, `prompts/list` has 8 commands.
     let init = server
         .handle_json_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
         .unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], json!("qhs-mcp"));
+    assert_eq!(init["result"]["serverInfo"]["version"], json!("2.0.0"));
+
+    let prompts = server
+        .handle_json_line(r#"{"jsonrpc":"2.0","id":10,"method":"prompts/list","params":{}}"#)
+        .unwrap();
+    let prompt_arr = prompts["result"]["prompts"].as_array().unwrap();
+    assert_eq!(prompt_arr.len(), 8);
+    for expected in [
+        "sub",
+        "sub-dual",
+        "sub-translate",
+        "sub-status",
+        "probe",
+        "dub",
+        "dub-ai",
+        "remux",
+    ] {
+        assert!(
+            prompt_arr.iter().any(|p| p["name"] == json!(expected)),
+            "missing prompt `{expected}`"
+        );
+    }
+
+    // Schema violation (-32602) vs domain error (isError: true + ERR_*)
+    let bad_schema = server
+        .handle_json_line(
+            r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"media_probe","arguments":{"unknown_key":1}}}"#,
+        )
+        .unwrap();
+    assert_eq!(bad_schema["error"]["code"], json!(-32602));
+
+    let missing_file = server
+        .handle_json_line(
+            r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"media_probe","arguments":{"input_path":"/nonexistent/qhs_missing_file.mp4"}}}"#,
+        )
+        .unwrap();
+    assert_eq!(missing_file["result"]["isError"], json!(true));
+    assert_eq!(
+        missing_file["result"]["structuredContent"]["error_code"],
+        json!("ERR_FILE_NOT_FOUND")
+    );
 
     let langs_res = server
         .handle_json_line(
@@ -141,7 +183,7 @@ fn mcp_http_enforces_bearer_token_and_origin_guard() {
 
     let srv = Arc::clone(&server);
     let handle = thread::spawn(move || {
-        for _ in 0..4 {
+        for _ in 0..5 {
             let (stream, _) = listener.accept().unwrap();
             srv.handle_http_connection(stream, token).unwrap();
         }
@@ -177,6 +219,13 @@ fn mcp_http_enforces_bearer_token_and_origin_guard() {
     let resp3 = send_http(addr, &req3);
     assert!(resp3.starts_with("HTTP/1.1 200"), "{resp3}");
     assert!(resp3.contains(r#""id":1"#), "{resp3}");
+
+    // 4. Body > 1 MiB -> 413 Payload Too Large
+    let req4 = format!(
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1:3000\r\nAuthorization: Bearer {token}\r\nContent-Length: 1048577\r\n\r\n"
+    );
+    let resp4 = send_http(addr, &req4);
+    assert!(resp4.starts_with("HTTP/1.1 413"), "{resp4}");
 
     handle.join().unwrap();
     let _ = fs::remove_dir_all(&cache_dir);

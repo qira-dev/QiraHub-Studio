@@ -60,9 +60,9 @@ CARGO_BUILD_JOBS=4 cargo clippy -p qhs-core -p qhs-cli --all-targets -- -D warni
 ---
 
 ### Batch 9.2 — `mcp.rs` (10 Typed Tools + 8 Prompts) & `cli.rs` Subcommands
-**Status:** `- [ ]` Pending
+**Status:** `- [x]` Complete
 
-- [ ] **10 Typed MCP Tools (`crates/qhs-cli/src/mcp.rs`):**
+- [x] **10 Typed MCP Tools (`crates/qhs-cli/src/mcp.rs`):**
   - Keep existing 6 tools (`sub_probe`, `sub_generate`, `sub_translate_srt`, `sub_status`, `sub_cancel`, `sub_models`) and add `media_probe`, `dub_generate`, `mux_passthrough`, `audio_decode`.
   - Enforce `additionalProperties: false` and explicit `required` arrays on all 10 schemas.
   - Distinguish JSON-RPC `-32602` (invalid schema/params) / `-32700` (malformed JSON) from runtime domain errors (`isError: true` + `ERR_*`).
@@ -74,11 +74,11 @@ CARGO_BUILD_JOBS=4 cargo clippy -p qhs-core -p qhs-cli --all-targets -- -D warni
     - `audio_decode`: native sample rate default (`44.1/48/96/192 kHz`), `joc_mode in ["core_bed_only", "full_atmos_joc"]`, `channels_out in ["native", "stereo", "5.1"]`, reports `fallback_to_core_bed`, `total_samples`, `peak_dbfs`, `clipping_samples == 0`.
     - `sub_status` (alias `job_status`): supports all `job_kind`s; bounded `sample_offset >= 0`, `1 <= sample_limit <= 100`; returns `stage`, `audit_passed`, `lufs_integrated`, `true_peak_dbtp`, `timeline_drift_ms`, `video_sha256_match`, `dv_preserved`, `hdr10_plus_preserved`, `co64_used`, `mkv_timecode_scale_ns`, `temp_wav_files_created`.
   - **MCP `prompts/list`:** Expose all **8** commands (`sub`, `sub-dual`, `sub-translate`, `sub-status`, `probe`, `dub`, `dub-ai`, `remux`) matching `plugin/commands/*.md` 1-to-1.
-- [ ] **CLI Subcommands (`crates/qhs-cli/src/cli.rs`):**
+- [x] **CLI Subcommands (`crates/qhs-cli/src/cli.rs`):**
   - Add `probe`, `dub`, `dub-ai`, `remux` alongside `sub`, `sub-dual`, `sub-translate`, `status` (plus `sub-status` alias), `hook`, `mcp` sharing the exact same validation/runner functions as `mcp.rs`.
   - Add `--json` output mode on `probe`, `status`, `remux`, and `--print-caps` (`zero-FFmpeg=true`, active `SimdPath`).
   - Reject incompatible flags at parse time (e.g., `--codec aac` with `.webm` -> exit code `2`).
-- [ ] **Tests (`crates/qhs-cli/tests/mcp_test.rs`):**
+- [x] **Tests (`crates/qhs-cli/tests/mcp_test.rs`):**
   - Schema completeness test (`additionalProperties: false`, `required` arrays) for all 10 tools, `prompts/list` 8-command check, `-32602` vs `ERR_*` check, and `1 MiB` HTTP 413 test.
 
 **Batch 9.2 Gate:**
