@@ -278,3 +278,130 @@ fn run_crash_resume_parity(tag: &str, duration_secs: u32, fail_after: usize) {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn batch_9_1_concurrency_symlink_and_panic_recovery() {
+    use qhs_cli::runner::{
+        JobRegistry, RegistryJobTelemetry, RegistryStage, canonicalize_io_paths,
+    };
+    use qhs_core::job::JobKind;
+    use std::{sync::mpsc, time::Duration};
+
+    let dir = std::env::temp_dir().join(format!("qhs_batch_9_1_int_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let input = dir.join("input.mp4");
+    fs::write(&input, b"dummy media bytes").unwrap();
+
+    // 1. Symlink input == output rejection (Unix symlink test)
+    #[cfg(unix)]
+    {
+        let link_out = dir.join("alias_out.mp4");
+        std::os::unix::fs::symlink(&input, &link_out).unwrap();
+        let err = canonicalize_io_paths(&input, &link_out).unwrap_err();
+        assert_eq!(err.error_code(), "ERR_INVALID_ARGS");
+    }
+
+    // 2. ERR_OUTPUT_BUSY on concurrent same-output jobs & ERR_QUEUE_FULL on capacity=1
+    let reg = JobRegistry::with_max_concurrent(1);
+    let out_busy = dir.join("shared_out.mp4");
+    let out_other = dir.join("other_out.mp4");
+
+    let (tx_started, rx_started) = mpsc::channel();
+    let (tx_release, rx_release) = mpsc::channel();
+
+    let h1 = reg
+        .spawn_job(JobKind::Dub, input.clone(), out_busy.clone(), move |ctx| {
+            ctx.update_stage(RegistryStage::Decoding, 20.0);
+            fs::write(ctx.part_path(), b"in-flight-part").unwrap();
+            let _ = tx_started.send(());
+            let _ = rx_release.recv_timeout(Duration::from_secs(5));
+            Ok(RegistryJobTelemetry {
+                audit_passed: true,
+                ..Default::default()
+            })
+        })
+        .unwrap();
+
+    rx_started.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // Same output path -> ERR_OUTPUT_BUSY
+    let err_busy = reg
+        .spawn_job(JobKind::Dub, input.clone(), out_busy.clone(), |_| {
+            Ok(RegistryJobTelemetry::default())
+        })
+        .unwrap_err();
+    assert_eq!(err_busy.error_code(), "ERR_OUTPUT_BUSY");
+
+    // Different output path while max_concurrent=1 is occupied -> ERR_QUEUE_FULL
+    let err_full = reg
+        .spawn_job(JobKind::Remux, input.clone(), out_other.clone(), |_| {
+            Ok(RegistryJobTelemetry::default())
+        })
+        .unwrap_err();
+    assert_eq!(err_full.error_code(), "ERR_QUEUE_FULL");
+
+    let _ = tx_release.send(());
+    let done1 = reg
+        .wait_for_job(&h1.job_id, Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(done1.stage, RegistryStage::Completed);
+
+    // 3. Panic recovery via catch_unwind -> Failed + ERR_INTERNAL + .part cleanup + lock release
+    let h_panic = reg
+        .spawn_job(JobKind::Remux, input.clone(), out_busy.clone(), |ctx| {
+            fs::write(ctx.part_path(), b"partial-before-panic").unwrap();
+            panic!("simulated worker panic");
+        })
+        .unwrap();
+    let done_panic = reg
+        .wait_for_job(&h_panic.job_id, Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(done_panic.stage, RegistryStage::Failed);
+    assert_eq!(done_panic.error_code.as_deref(), Some("ERR_INTERNAL"));
+    assert!(
+        !h_panic.part_path.exists(),
+        ".part should be cleaned up on panic"
+    );
+
+    // Lock was released after panic, so spawning on the same output path succeeds now.
+    let h_recover = reg
+        .spawn_job(JobKind::Remux, input.clone(), out_busy.clone(), |_| {
+            Ok(RegistryJobTelemetry {
+                audit_passed: true,
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    let done_recover = reg
+        .wait_for_job(&h_recover.job_id, Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(done_recover.stage, RegistryStage::Completed);
+
+    // 4. Cancellation via AtomicBool cleans up .part and marks Cancelled
+    let (tx_c_start, rx_c_start) = mpsc::channel();
+    let h_cancel = reg
+        .spawn_job(JobKind::Sub, input, out_other, move |ctx| {
+            fs::write(ctx.part_path(), b"partial-before-cancel").unwrap();
+            let _ = tx_c_start.send(());
+            for _ in 0..200 {
+                ctx.check_cancelled()?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(RegistryJobTelemetry::default())
+        })
+        .unwrap();
+    rx_c_start.recv_timeout(Duration::from_secs(2)).unwrap();
+    reg.cancel(&h_cancel.job_id).unwrap();
+    let done_cancel = reg
+        .wait_for_job(&h_cancel.job_id, Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(done_cancel.stage, RegistryStage::Cancelled);
+    assert!(
+        !h_cancel.part_path.exists(),
+        ".part should be cleaned up on cancel"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

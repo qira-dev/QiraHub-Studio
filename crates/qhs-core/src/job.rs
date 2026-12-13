@@ -52,9 +52,70 @@ pub struct ExtendedJobConfig {
 /// Bytes hashed from the start, and again from the end, of the media file.
 const WINDOW_BYTES: u64 = 64 * 1024;
 
+/// Operation kind encoded in extended [`JobKey`] computation so different
+/// operations on the same media never collide on WAL files.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    /// Subtitle extraction / transcription / translation.
+    #[default]
+    Sub,
+    /// AI dubbing + mixing + mastering.
+    Dub,
+    /// Lossless video passthrough remuxing.
+    Remux,
+    /// Pure-Rust native audio decoding.
+    AudioDecode,
+}
+
+impl JobKind {
+    /// Stable lowercase identifier hashed into [`JobKey`].
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sub => "sub",
+            Self::Dub => "dub",
+            Self::Remux => "remux",
+            Self::AudioDecode => "audio_decode",
+        }
+    }
+}
+
+/// Optional dubbing/remux parameters hashed into [`JobKey::compute_extended`]
+/// so changing parameters or editing a `0`-audio script invalidates stale WALs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExtendedJobKeyParams<'a> {
+    /// Target integrated loudness in LUFS (e.g. `-16.0` or `-14.0`).
+    pub target_lufs: Option<f32>,
+    /// Target dubbing codec (e.g. `"opus"` or `"aac"`).
+    pub dub_codec: Option<&'a str>,
+    /// WSOLA speed bounds `(min, max)` (e.g. `(0.85, 1.25)`).
+    pub wsola_bounds: Option<(f32, f32)>,
+    /// External script or subtitle path for `0`-audio AI videos (canonicalized head+tail+size hashed).
+    pub script_path: Option<&'a Path>,
+    /// Selected audio tracks to keep during remux.
+    pub keep_audio_tracks: Option<&'a [usize]>,
+    /// Target container format (e.g. `"mp4"` or `"mkv"`).
+    pub target_container: Option<&'a str>,
+}
+
+impl<'a> ExtendedJobKeyParams<'a> {
+    fn is_empty(&self) -> bool {
+        self.target_lufs.is_none()
+            && self.dub_codec.is_none()
+            && self.wsola_bounds.is_none()
+            && self.script_path.is_none()
+            && self.keep_audio_tracks.is_none()
+            && self.target_container.is_none()
+    }
+}
+
 /// Marks the hashed input as a job key of this input format, so that a later
 /// format change never computes a key that collides with an older checkpoint.
 const DOMAIN: &[u8] = b"qhs/job-key/v2";
+const DOMAIN_EXTENDED: &[u8] = b"qhs/job-key/v3";
 
 /// The media file and the settings that identify a job.
 ///
@@ -87,6 +148,18 @@ pub struct JobKey([u8; 32]);
 impl JobKey {
     /// Computes the key of a job from its media file and settings.
     pub fn compute(spec: &JobSpec<'_>) -> Result<Self> {
+        Self::compute_extended(spec, JobKind::Sub, &ExtendedJobKeyParams::default())
+    }
+
+    /// Computes a [`JobKey`] isolated by [`JobKind`] and optional dubbing/remux parameters.
+    ///
+    /// When `kind == JobKind::Sub` and `extra` has all fields `None`, this produces the
+    /// exact `qhs/job-key/v2` digest for backward compatibility with existing checkpoints.
+    pub fn compute_extended(
+        spec: &JobSpec<'_>,
+        kind: JobKind,
+        extra: &ExtendedJobKeyParams<'_>,
+    ) -> Result<Self> {
         let open = |source: std::io::Error| {
             Error::file_io("cannot open the media file", spec.media_path, source)
         };
@@ -100,8 +173,13 @@ impl JobKey {
             )
         })?;
 
+        let is_legacy_sub = kind == JobKind::Sub && extra.is_empty();
         let mut hasher = Hasher::new();
-        hasher.update(DOMAIN);
+        hasher.update(if is_legacy_sub {
+            DOMAIN
+        } else {
+            DOMAIN_EXTENDED
+        });
         feed(&mut hasher, &metadata.len().to_le_bytes());
         hash_window(
             &mut file,
@@ -135,6 +213,51 @@ impl JobKey {
         for target in &targets {
             feed(&mut hasher, target.as_str().as_bytes());
         }
+
+        if !is_legacy_sub {
+            feed(&mut hasher, kind.as_str().as_bytes());
+            match extra.target_lufs {
+                Some(lufs) => feed(&mut hasher, &lufs.to_bits().to_le_bytes()),
+                None => feed(&mut hasher, &[]),
+            }
+            match extra.dub_codec {
+                Some(codec) => feed(&mut hasher, codec.as_bytes()),
+                None => feed(&mut hasher, &[]),
+            }
+            match extra.wsola_bounds {
+                Some((lo, hi)) => {
+                    let mut buf = [0u8; 8];
+                    buf[..4].copy_from_slice(&lo.to_bits().to_le_bytes());
+                    buf[4..].copy_from_slice(&hi.to_bits().to_le_bytes());
+                    feed(&mut hasher, &buf);
+                }
+                None => feed(&mut hasher, &[]),
+            }
+            match extra.script_path {
+                Some(script_path) => {
+                    let digest = hash_script_head_tail(script_path)?;
+                    feed(&mut hasher, &digest);
+                }
+                None => feed(&mut hasher, &[]),
+            }
+            match extra.keep_audio_tracks {
+                Some(tracks) => {
+                    let mut sorted = tracks.to_vec();
+                    sorted.sort_unstable();
+                    sorted.dedup();
+                    feed(&mut hasher, &sorted.len().to_le_bytes());
+                    for t in sorted {
+                        feed(&mut hasher, &(t as u64).to_le_bytes());
+                    }
+                }
+                None => feed(&mut hasher, &[]),
+            }
+            match extra.target_container {
+                Some(container) => feed(&mut hasher, container.as_bytes()),
+                None => feed(&mut hasher, &[]),
+            }
+        }
+
         Ok(Self(hasher.finalize()))
     }
 
@@ -178,6 +301,33 @@ impl FromStr for JobKey {
         }
         Ok(Self(key))
     }
+}
+
+/// Hashes the canonicalized external script/subtitle head+tail+size+mtime for `0`-audio dubbing.
+fn hash_script_head_tail(path: &Path) -> Result<[u8; 32]> {
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|source| Error::file_io("cannot canonicalize script file", path, source))?;
+    let mut file = File::open(&canonical)
+        .map_err(|source| Error::file_io("cannot open script file", &canonical, source))?;
+    let meta = file
+        .metadata()
+        .map_err(|source| Error::file_io("cannot stat script file", &canonical, source))?;
+    let modified = meta
+        .modified()
+        .map_err(|source| Error::file_io("cannot read script mtime", &canonical, source))?;
+    let mut hasher = Hasher::new();
+    hasher.update(b"qhs/script-digest/v1");
+    feed(&mut hasher, &meta.len().to_le_bytes());
+    hash_window(
+        &mut file,
+        meta.len(),
+        Window::Start,
+        &mut hasher,
+        &canonical,
+    )?;
+    hash_window(&mut file, meta.len(), Window::End, &mut hasher, &canonical)?;
+    feed(&mut hasher, &unix_nanos(modified).to_le_bytes());
+    Ok(hasher.finalize())
 }
 
 /// The end of the file a window is hashed from.
@@ -454,5 +604,83 @@ mod tests {
         let file = fs::OpenOptions::new().write(true).open(path).unwrap();
         file.set_modified(UNIX_EPOCH + Duration::from_secs(unix_seconds))
             .unwrap();
+    }
+
+    #[test]
+    fn extended_job_key_isolates_job_kind_params_and_script_edits() {
+        let dir = TempDir::new("job-key-extended");
+        let media = write_file(&dir, "movie.mp4", b"same media bytes");
+        let script = write_file(
+            &dir,
+            "script.srt",
+            b"1\n00:00:00,000 --> 00:00:02,000\nHello\n",
+        );
+        let targets = bengali();
+        let sp = spec(&media, &targets);
+
+        let k_sub =
+            JobKey::compute_extended(&sp, JobKind::Sub, &ExtendedJobKeyParams::default()).unwrap();
+        let k_dub = JobKey::compute_extended(
+            &sp,
+            JobKind::Dub,
+            &ExtendedJobKeyParams {
+                target_lufs: Some(-16.0),
+                dub_codec: Some("opus"),
+                wsola_bounds: Some((0.85, 1.25)),
+                script_path: Some(&script),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let k_remux = JobKey::compute_extended(
+            &sp,
+            JobKind::Remux,
+            &ExtendedJobKeyParams {
+                keep_audio_tracks: Some(&[0, 1]),
+                target_container: Some("mkv"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let k_dec =
+            JobKey::compute_extended(&sp, JobKind::AudioDecode, &ExtendedJobKeyParams::default())
+                .unwrap();
+
+        assert_ne!(k_sub, k_dub);
+        assert_ne!(k_sub, k_remux);
+        assert_ne!(k_sub, k_dec);
+        assert_ne!(k_dub, k_remux);
+        assert_ne!(k_dub, k_dec);
+        assert_ne!(k_remux, k_dec);
+
+        // Changing target_lufs or editing the script produces a distinct JobKey.
+        let k_dub_lufs14 = JobKey::compute_extended(
+            &sp,
+            JobKind::Dub,
+            &ExtendedJobKeyParams {
+                target_lufs: Some(-14.0),
+                dub_codec: Some("opus"),
+                wsola_bounds: Some((0.85, 1.25)),
+                script_path: Some(&script),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_ne!(k_dub, k_dub_lufs14);
+
+        fs::write(&script, b"1\n00:00:00,000 --> 00:00:02,000\nEdited!\n").unwrap();
+        let k_dub_edited = JobKey::compute_extended(
+            &sp,
+            JobKind::Dub,
+            &ExtendedJobKeyParams {
+                target_lufs: Some(-16.0),
+                dub_codec: Some("opus"),
+                wsola_bounds: Some((0.85, 1.25)),
+                script_path: Some(&script),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_ne!(k_dub, k_dub_edited);
     }
 }

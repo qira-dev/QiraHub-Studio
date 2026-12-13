@@ -10,8 +10,8 @@ fn main() -> ExitCode {
         Ok(0) => ExitCode::SUCCESS,
         Ok(code) => ExitCode::from(code as u8),
         Err(err) => {
-            eprintln!("error: {err}");
-            ExitCode::FAILURE
+            eprintln!("error [{}]: {err}", err.error_code());
+            ExitCode::from(err.exit_code() as u8)
         }
     }
 }

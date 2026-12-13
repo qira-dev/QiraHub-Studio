@@ -1008,3 +1008,683 @@ pub fn read_cue_slice(path: &Path, offset: usize, limit: usize) -> Result<Vec<Sa
         })
         .collect())
 }
+
+// ============================================================================
+// Phase 9 (Batch 9.1): Path Canonicalization & Thread-Safe JobRegistry
+// ============================================================================
+
+/// Canonicalizes `input` and `output` paths and enforces regular-file + distinct-path invariants.
+///
+/// - Rejects empty paths or paths containing NUL bytes (`ERR_INVALID_ARGS`).
+/// - Canonicalizes `input` and verifies `metadata().is_file()` (rejecting directories, FIFOs,
+///   and device nodes with `CliError::NotRegularFile` / `ERR_NOT_REGULAR_FILE`).
+/// - Canonicalizes `output` (resolving existing symlinks or canonicalizing the nearest existing
+///   ancestor directory joined with the remaining relative components and file name).
+/// - Rejects `canon_in == canon_out` (`CliError::InvalidArgs`).
+pub fn canonicalize_io_paths(input: &Path, output: &Path) -> Result<(PathBuf, PathBuf)> {
+    validate_raw_path(input, "input")?;
+    validate_raw_path(output, "output")?;
+
+    let canon_in = fs::canonicalize(input).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            CliError::MissingInput(input.to_path_buf())
+        } else {
+            CliError::Io(e)
+        }
+    })?;
+    let in_meta = fs::metadata(&canon_in)?;
+    if !in_meta.is_file() {
+        return Err(CliError::NotRegularFile(canon_in));
+    }
+
+    let canon_out = canonicalize_output_path(output)?;
+    if canon_in == canon_out {
+        return Err(CliError::InvalidArgs(format!(
+            "input and output resolve to the same path: `{}`",
+            canon_in.display()
+        )));
+    }
+    Ok((canon_in, canon_out))
+}
+
+/// Canonicalizes an output path even when the target file or some parent directories do not yet exist.
+pub fn canonicalize_output_path(output: &Path) -> Result<PathBuf> {
+    validate_raw_path(output, "output")?;
+
+    if output.file_name().is_none() {
+        return Err(CliError::InvalidArgs(format!(
+            "output path `{}` has no file name",
+            output.display()
+        )));
+    }
+
+    if let Ok(resolved) = fs::canonicalize(output) {
+        return Ok(resolved);
+    }
+
+    // Handle dangling symlinks by resolving the symlink target relative to its canonicalized parent.
+    if let Ok(meta) = fs::symlink_metadata(output)
+        && meta.file_type().is_symlink()
+        && let Ok(target) = fs::read_link(output)
+    {
+        let base_parent = match output.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let joined = if target.is_absolute() {
+            target
+        } else {
+            base_parent.join(target)
+        };
+        return canonicalize_nonexistent_path(&joined);
+    }
+
+    canonicalize_nonexistent_path(output)
+}
+
+fn canonicalize_nonexistent_path(path: &Path) -> Result<PathBuf> {
+    let abs_candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+
+    let mut suffix_components: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = abs_candidate.as_path();
+    loop {
+        if let Ok(canon) = fs::canonicalize(cursor) {
+            let mut out = canon;
+            for comp in suffix_components.iter().rev() {
+                out.push(comp);
+            }
+            return Ok(out);
+        }
+        match (cursor.file_name(), cursor.parent()) {
+            (Some(name), Some(parent)) => {
+                suffix_components.push(name.to_os_string());
+                cursor = parent;
+            }
+            _ => {
+                return Err(CliError::InvalidArgs(format!(
+                    "cannot canonicalize output path `{}`",
+                    path.display()
+                )));
+            }
+        }
+    }
+}
+
+fn validate_raw_path(path: &Path, label: &str) -> Result<()> {
+    let raw = path.as_os_str();
+    if raw.is_empty() {
+        return Err(CliError::InvalidArgs(format!("{label} path is empty")));
+    }
+    if raw.to_string_lossy().contains('\0') {
+        return Err(CliError::InvalidArgs(format!(
+            "{label} path contains a NUL byte"
+        )));
+    }
+    Ok(())
+}
+
+/// Returns the job-scoped temporary `.part` path (`<output>.<job_id>.part`).
+pub fn part_path_for(output: &Path, job_id: &str) -> PathBuf {
+    let mut os = output.as_os_str().to_os_string();
+    os.push(format!(".{job_id}.part"));
+    PathBuf::from(os)
+}
+
+/// Exact pipeline stage enum for the shared `JobRegistry`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegistryStage {
+    Queued,
+    Probing,
+    Decoding,
+    Vad,
+    Asr,
+    Translating,
+    Tts,
+    Mastering,
+    Muxing,
+    Verifying,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl RegistryStage {
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+    }
+}
+
+/// Optional quality/verification telemetry recorded upon job completion.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RegistryJobTelemetry {
+    pub audit_passed: bool,
+    pub lufs_integrated: Option<f64>,
+    pub true_peak_dbtp: Option<f64>,
+    pub timeline_drift_ms: Option<f64>,
+    pub video_sha256_match: Option<bool>,
+    pub dv_preserved: Option<bool>,
+    pub hdr10_plus_preserved: Option<bool>,
+    pub co64_used: Option<bool>,
+    pub mkv_timecode_scale_ns: Option<u64>,
+    pub temp_wav_files_created: u64,
+}
+
+/// Summary snapshot of an active or terminal job in `JobRegistry`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegistryJobSummary {
+    pub job_id: String,
+    pub job_kind: qhs_core::job::JobKind,
+    pub stage: RegistryStage,
+    pub progress_pct: f32,
+    pub input_path: PathBuf,
+    pub output_path: PathBuf,
+    pub part_path: PathBuf,
+    pub started_at: String,
+    pub updated_at: String,
+    pub finished_at: Option<String>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub telemetry: RegistryJobTelemetry,
+}
+
+struct ActiveJobEntry {
+    summary: RegistryJobSummary,
+    cancel_flag: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+struct RegistryInner {
+    active: std::collections::HashMap<String, ActiveJobEntry>,
+    output_locks: std::collections::HashMap<PathBuf, String>,
+    completed_ring: std::collections::VecDeque<RegistryJobSummary>,
+}
+
+/// Context passed into a `JobRegistry` worker closure.
+#[derive(Clone)]
+pub struct JobContext {
+    job_id: String,
+    part_path: PathBuf,
+    cancel_flag: Arc<AtomicBool>,
+    registry: Arc<JobRegistry>,
+}
+
+impl JobContext {
+    pub fn job_id(&self) -> &str {
+        &self.job_id
+    }
+
+    pub fn part_path(&self) -> &Path {
+        &self.part_path
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn check_cancelled(&self) -> Result<()> {
+        if self.is_cancelled() {
+            return Err(CliError::Cancelled(self.job_id.clone()));
+        }
+        Ok(())
+    }
+
+    pub fn update_stage(&self, stage: RegistryStage, progress_pct: f32) {
+        self.registry
+            .update_active_stage(&self.job_id, stage, progress_pct);
+    }
+}
+
+/// Handle returned to callers after spawning a job in `JobRegistry`.
+#[derive(Clone, Debug)]
+pub struct JobHandle {
+    pub job_id: String,
+    pub part_path: PathBuf,
+    pub output_path: PathBuf,
+}
+
+/// Thread-safe, bounded job registry shared across stdio MCP, HTTP MCP, and CLI runners.
+///
+/// Enforces:
+/// - Per-output canonicalized path lock (`ERR_OUTPUT_BUSY`)
+/// - Bounded active concurrency (`max_concurrent_jobs`, `ERR_QUEUE_FULL`)
+/// - Bounded `256`-entry ring buffer for completed/failed/cancelled job summaries
+/// - Job-scoped `.part` artifacts, `AtomicBool` cancellation, `catch_unwind` recovery,
+///   and immediate `JoinHandle` drop on terminal state.
+pub struct JobRegistry {
+    inner: Mutex<RegistryInner>,
+    max_concurrent_jobs: usize,
+    ring_capacity: usize,
+}
+
+impl JobRegistry {
+    pub const DEFAULT_RING_CAPACITY: usize = 256;
+
+    /// Creates a new `JobRegistry` bounded by physical/available CPU cores and a 256-entry ring.
+    pub fn new() -> Arc<Self> {
+        let cores = std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1)
+            .max(1);
+        Self::with_max_concurrent(cores)
+    }
+
+    /// Creates a new `JobRegistry` with an explicit `max_concurrent_jobs` cap (clamped to `>= 1`).
+    pub fn with_max_concurrent(max_concurrent_jobs: usize) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(RegistryInner {
+                active: std::collections::HashMap::new(),
+                output_locks: std::collections::HashMap::new(),
+                completed_ring: std::collections::VecDeque::with_capacity(
+                    Self::DEFAULT_RING_CAPACITY,
+                ),
+            }),
+            max_concurrent_jobs: max_concurrent_jobs.max(1),
+            ring_capacity: Self::DEFAULT_RING_CAPACITY,
+        })
+    }
+
+    pub fn max_concurrent_jobs(&self) -> usize {
+        self.max_concurrent_jobs
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .len()
+    }
+
+    pub fn completed_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .completed_ring
+            .len()
+    }
+
+    /// Spawns a background job under per-output lock and concurrency cap.
+    pub fn spawn_job<F>(
+        self: &Arc<Self>,
+        job_kind: qhs_core::job::JobKind,
+        input_path: PathBuf,
+        output_path: PathBuf,
+        work: F,
+    ) -> Result<JobHandle>
+    where
+        F: FnOnce(JobContext) -> Result<RegistryJobTelemetry> + Send + 'static,
+    {
+        let canon_out = canonicalize_output_path(&output_path)?;
+        let job_id = generate_job_id();
+        let part_path = part_path_for(&canon_out, &job_id);
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let now = now_utc_iso8601();
+
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.output_locks.contains_key(&canon_out) {
+                return Err(CliError::OutputBusy(canon_out));
+            }
+            if guard.active.len() >= self.max_concurrent_jobs {
+                return Err(CliError::QueueFull(self.max_concurrent_jobs));
+            }
+
+            let summary = RegistryJobSummary {
+                job_id: job_id.clone(),
+                job_kind,
+                stage: RegistryStage::Queued,
+                progress_pct: 0.0,
+                input_path,
+                output_path: canon_out.clone(),
+                part_path: part_path.clone(),
+                started_at: now.clone(),
+                updated_at: now,
+                finished_at: None,
+                error_code: None,
+                error_message: None,
+                telemetry: RegistryJobTelemetry::default(),
+            };
+            guard.output_locks.insert(canon_out.clone(), job_id.clone());
+            guard.active.insert(
+                job_id.clone(),
+                ActiveJobEntry {
+                    summary,
+                    cancel_flag: Arc::clone(&cancel_flag),
+                    handle: None,
+                },
+            );
+        }
+
+        let reg = Arc::clone(self);
+        let worker_job_id = job_id.clone();
+        let worker_part = part_path.clone();
+        let worker_cancel = Arc::clone(&cancel_flag);
+        let spawn_res = std::thread::Builder::new()
+            .name(format!("qhs-job-{}", &job_id[..8]))
+            .spawn(move || {
+                let ctx = JobContext {
+                    job_id: worker_job_id.clone(),
+                    part_path: worker_part.clone(),
+                    cancel_flag: Arc::clone(&worker_cancel),
+                    registry: Arc::clone(&reg),
+                };
+
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(ctx)));
+
+                let (stage, progress, error_code, error_message, telemetry) = match outcome {
+                    Ok(Ok(telemetry)) => {
+                        if worker_cancel.load(Ordering::Relaxed) {
+                            let _ = fs::remove_file(&worker_part);
+                            (
+                                RegistryStage::Cancelled,
+                                0.0,
+                                Some("ERR_CANCELLED".to_owned()),
+                                Some("job cancelled".to_owned()),
+                                RegistryJobTelemetry::default(),
+                            )
+                        } else {
+                            (RegistryStage::Completed, 100.0, None, None, telemetry)
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        let _ = fs::remove_file(&worker_part);
+                        let is_cancel = matches!(err, CliError::Cancelled(_))
+                            || worker_cancel.load(Ordering::Relaxed);
+                        let st = if is_cancel {
+                            RegistryStage::Cancelled
+                        } else {
+                            RegistryStage::Failed
+                        };
+                        (
+                            st,
+                            0.0,
+                            Some(err.error_code().to_owned()),
+                            Some(err.to_string()),
+                            RegistryJobTelemetry::default(),
+                        )
+                    }
+                    Err(panic_payload) => {
+                        let _ = fs::remove_file(&worker_part);
+                        let msg = if let Some(s) = panic_payload.downcast_ref::<&str>() {
+                            (*s).to_owned()
+                        } else if let Some(s) = panic_payload.downcast_ref::<String>() {
+                            s.clone()
+                        } else {
+                            "worker thread panicked".to_owned()
+                        };
+                        (
+                            RegistryStage::Failed,
+                            0.0,
+                            Some("ERR_INTERNAL".to_owned()),
+                            Some(format!("internal worker panic: {msg}")),
+                            RegistryJobTelemetry::default(),
+                        )
+                    }
+                };
+
+                reg.finish_job(
+                    &worker_job_id,
+                    stage,
+                    progress,
+                    error_code,
+                    error_message,
+                    telemetry,
+                );
+            });
+
+        match spawn_res {
+            Ok(handle) => {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = guard.active.get_mut(&job_id) {
+                    // Only store handle if the job has not already finished and been moved.
+                    entry.handle = Some(handle);
+                } else {
+                    drop(handle);
+                }
+                Ok(JobHandle {
+                    job_id,
+                    part_path,
+                    output_path: canon_out,
+                })
+            }
+            Err(e) => {
+                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                guard.output_locks.remove(&canon_out);
+                guard.active.remove(&job_id);
+                let _ = fs::remove_file(&part_path);
+                Err(CliError::Io(e))
+            }
+        }
+    }
+
+    fn update_active_stage(&self, job_id: &str, stage: RegistryStage, progress_pct: f32) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.active.get_mut(job_id) {
+            entry.summary.stage = stage;
+            entry.summary.progress_pct = progress_pct.clamp(0.0, 100.0);
+            entry.summary.updated_at = now_utc_iso8601();
+        }
+    }
+
+    fn finish_job(
+        &self,
+        job_id: &str,
+        stage: RegistryStage,
+        progress_pct: f32,
+        error_code: Option<String>,
+        error_message: Option<String>,
+        telemetry: RegistryJobTelemetry,
+    ) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut entry) = guard.active.remove(job_id) {
+            guard.output_locks.remove(&entry.summary.output_path);
+            // Drop JoinHandle immediately on terminal state so no OS handle/lock lingers.
+            drop(entry.handle.take());
+            let now = now_utc_iso8601();
+            entry.summary.stage = stage;
+            entry.summary.progress_pct = progress_pct;
+            entry.summary.updated_at = now.clone();
+            entry.summary.finished_at = Some(now);
+            entry.summary.error_code = error_code;
+            entry.summary.error_message = error_message;
+            entry.summary.telemetry = telemetry;
+            if guard.completed_ring.len() >= self.ring_capacity {
+                guard.completed_ring.pop_front();
+            }
+            guard.completed_ring.push_back(entry.summary);
+        }
+    }
+
+    /// Requests cancellation of an active job and removes its `.part` artifact if present.
+    pub fn cancel(&self, job_id: &str) -> Result<RegistryJobSummary> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.active.get_mut(job_id) {
+            entry.cancel_flag.store(true, Ordering::SeqCst);
+            entry.summary.updated_at = now_utc_iso8601();
+            let _ = fs::remove_file(&entry.summary.part_path);
+            return Ok(entry.summary.clone());
+        }
+        if let Some(done) = guard
+            .completed_ring
+            .iter()
+            .rev()
+            .find(|s| s.job_id == job_id)
+        {
+            return Ok(done.clone());
+        }
+        Err(CliError::JobNotFound(job_id.to_owned()))
+    }
+
+    /// Queries the current summary for an active or recently completed job.
+    pub fn status(&self, job_id: &str) -> Result<RegistryJobSummary> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = guard.active.get(job_id) {
+            return Ok(entry.summary.clone());
+        }
+        if let Some(done) = guard
+            .completed_ring
+            .iter()
+            .rev()
+            .find(|s| s.job_id == job_id)
+        {
+            return Ok(done.clone());
+        }
+        Err(CliError::JobNotFound(job_id.to_owned()))
+    }
+
+    /// Waits up to `timeout` for a job to reach a terminal state.
+    pub fn wait_for_job(
+        &self,
+        job_id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<RegistryJobSummary> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let summary = self.status(job_id)?;
+            if summary.stage.is_terminal() {
+                return Ok(summary);
+            }
+            if Instant::now() >= deadline {
+                return Ok(summary);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Signals cancellation to all active jobs and cleans up any remaining `.part` files.
+    pub fn shutdown_cleanup(&self) {
+        let mut handles = Vec::new();
+        let mut part_paths = Vec::new();
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            for entry in guard.active.values_mut() {
+                entry.cancel_flag.store(true, Ordering::SeqCst);
+                part_paths.push(entry.summary.part_path.clone());
+                if let Some(h) = entry.handle.take() {
+                    handles.push(h);
+                }
+            }
+        }
+        for h in handles {
+            let _ = h.join();
+        }
+        for p in part_paths {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+fn generate_job_id() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let mut bytes = [0u8; 16];
+    if getrandom::getrandom(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed) as u128;
+        let combined = nanos ^ (seq << 64);
+        bytes = combined.to_le_bytes();
+    }
+    let mut hex = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+fn now_utc_iso8601() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (UTC).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+#[cfg(test)]
+mod batch_9_1_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn canonicalize_rejects_missing_non_regular_and_same_path() {
+        let dir = std::env::temp_dir().join(format!("qhs_canon_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let input = dir.join("in.mp4");
+        fs::write(&input, b"dummy").unwrap();
+        let output = dir.join("out.srt");
+
+        let (cin, cout) = canonicalize_io_paths(&input, &output).unwrap();
+        assert_eq!(cin, fs::canonicalize(&input).unwrap());
+        assert_eq!(cout, fs::canonicalize(&dir).unwrap().join("out.srt"));
+
+        // Rejects directory as input (ERR_NOT_REGULAR_FILE)
+        let err = canonicalize_io_paths(&dir, &output).unwrap_err();
+        assert_eq!(err.error_code(), "ERR_NOT_REGULAR_FILE");
+
+        // Rejects same path via relative `./` or `../`
+        let same_rel = dir.join(".").join("in.mp4");
+        let err_same = canonicalize_io_paths(&input, &same_rel).unwrap_err();
+        assert_eq!(err_same.error_code(), "ERR_INVALID_ARGS");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn job_registry_bounds_ring_to_256_entries() {
+        let reg = JobRegistry::with_max_concurrent(4);
+        let dir = std::env::temp_dir().join(format!("qhs_ring_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("in.mp4");
+        fs::write(&input, b"dummy").unwrap();
+
+        let mut last_id = String::new();
+        for idx in 0..260 {
+            let out = dir.join(format!("out_{idx}.srt"));
+            let handle = reg
+                .spawn_job(qhs_core::job::JobKind::Sub, input.clone(), out, |ctx| {
+                    ctx.update_stage(RegistryStage::Verifying, 95.0);
+                    Ok(RegistryJobTelemetry {
+                        audit_passed: true,
+                        ..Default::default()
+                    })
+                })
+                .unwrap();
+            assert_eq!(handle.job_id.len(), 32);
+            last_id = handle.job_id.clone();
+            let done = reg
+                .wait_for_job(&handle.job_id, Duration::from_secs(2))
+                .unwrap();
+            assert_eq!(done.stage, RegistryStage::Completed);
+            assert!(done.telemetry.audit_passed);
+        }
+        assert_eq!(reg.completed_count(), 256);
+        assert!(reg.status(&last_id).is_ok());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
