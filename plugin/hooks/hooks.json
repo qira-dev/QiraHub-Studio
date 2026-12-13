@@ -2,22 +2,40 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "mcp__qhs__sub_generate",
+        "matcher": "mcp__qhs__(sub_generate|dub_generate|mux_passthrough)",
         "hooks": [
           {
             "type": "command",
-            "command": "qhs hook pre"
+            "command": "qhs hook pre-write"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__qhs__(audio_decode|sub_translate_srt)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qhs hook pre-decode"
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp__qhs__sub_status",
+        "matcher": "mcp__qhs__(sub_status|dub_generate)",
         "hooks": [
           {
             "type": "command",
-            "command": "qhs hook post"
+            "command": "qhs hook post-quality"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__qhs__mux_passthrough",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "qhs hook post-passthrough"
           }
         ]
       }

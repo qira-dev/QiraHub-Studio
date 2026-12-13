@@ -91,11 +91,11 @@ CARGO_BUILD_JOBS=4 cargo clippy -p qhs-cli --all-targets -- -D warnings
 ---
 
 ### Batch 9.3 — 4 Lifecycle Hooks (`crates/qhs-cli/src/hooks.rs` & `plugin/hooks/hooks.json`)
-**Status:** `- [ ]` Pending
+**Status:** `- [x]` Complete
 
-- [ ] **Cross-OS Safe Disk-Space Dependency (`crates/qhs-cli/Cargo.toml`):**
+- [x] **Cross-OS Safe Disk-Space Dependency (`crates/qhs-cli/Cargo.toml`):**
   - Add `fs4 = "0.13"` (pure-Rust safe `available_space` across Linux/macOS/Windows, preserving `#![forbid(unsafe_code)]` in `qhs-cli` with zero `df`/`powershell` subprocesses).
-- [ ] **Pure-Rust 4-Hook Engine (`crates/qhs-cli/src/hooks.rs`):**
+- [x] **Pure-Rust 4-Hook Engine (`crates/qhs-cli/src/hooks.rs`):**
   - Extend `HookMode` to `{ PreWrite, PreDecode, PostQuality, PostPassthrough }` (and keep `Pre`/`Post` aliases mapping `Pre -> PreWrite`, `Post -> PostQuality` for backward compatibility).
   - Enforce `1 MiB` bounded stdin read (`io::stdin().take(1_048_576 + 1)`), ignoring unknown host JSON fields cleanly, zero unsafe (`#![forbid(unsafe_code)]`), zero external shell/subprocesses, and `< 25 ms` execution.
   - **1. `PreWrite` (`PreToolUse` on `sub_generate`, `dub_generate`, `mux_passthrough`):**
@@ -108,9 +108,9 @@ CARGO_BUILD_JOBS=4 cargo clippy -p qhs-cli --all-targets -- -D warnings
     - Block (`decision: "block"`) if `status == "failed"`, `audit_passed == false`, `temp_wav_files_created > 0`, `timeline_drift_ms >= 0.1`, or (on dubbing) `|lufs_integrated - target_lufs| > 0.5` or `true_peak_dbtp > -1.0`.
   - **4. `PostPassthrough` (`PostToolUse` on `mux_passthrough`):**
     - Block (`decision: "block"`) if `video_sha256_match == false`, `dv_preserved == false` (when DV input), `hdr10_plus_preserved == false` (when HDR10+ input), `output_bytes > 4_294_967_295 && !co64_used`, or MKV `mkv_timecode_scale_ns != 100_000`.
-- [ ] **Hook Manifest (`plugin/hooks/hooks.json`):**
+- [x] **Hook Manifest (`plugin/hooks/hooks.json`):**
   - Register all 4 matchers pointing to `qhs hook pre-write`, `qhs hook pre-decode`, `qhs hook post-quality`, and `qhs hook post-passthrough` for exact `mcp__qhs__*` tool names.
-- [ ] **Hook Unit Tests (`crates/qhs-cli/src/hooks.rs`):**
+- [x] **Hook Unit Tests (`crates/qhs-cli/src/hooks.rs`):**
   - Test allow, deny, block, malformed JSON, `> 1 MiB` stdin cap, symlink `input == output` bypass, and `status == "running"` polling across all 4 hooks.
 
 **Batch 9.3 Gate:**

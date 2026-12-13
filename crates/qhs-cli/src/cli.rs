@@ -231,15 +231,20 @@ fn parse_models(args: &[String]) -> Result<Command> {
 fn parse_hook(args: &[String]) -> Result<Command> {
     let Some(mode_str) = args.first().map(String::as_str) else {
         return Err(CliError::InvalidArgs(
-            "expected `qhs hook pre` or `qhs hook post`".to_owned(),
+            "expected `qhs hook <pre-write|pre-decode|post-quality|post-passthrough|pre|post>`"
+                .to_owned(),
         ));
     };
     let mode = match mode_str {
         "pre" => HookMode::Pre,
         "post" => HookMode::Post,
+        "pre-write" => HookMode::PreWrite,
+        "pre-decode" => HookMode::PreDecode,
+        "post-quality" => HookMode::PostQuality,
+        "post-passthrough" => HookMode::PostPassthrough,
         other => {
             return Err(CliError::InvalidArgs(format!(
-                "invalid hook mode `{other}` (expected `pre` or `post`)"
+                "invalid hook mode `{other}` (expected pre-write, pre-decode, post-quality, post-passthrough, pre, or post)"
             )));
         }
     };
