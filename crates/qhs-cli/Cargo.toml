@@ -24,7 +24,6 @@ qhs-subtitle = { path = "../qhs-subtitle" }
 
 bytemuck = "1"
 getrandom = "0.2"
-memmap2 = "0.9"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

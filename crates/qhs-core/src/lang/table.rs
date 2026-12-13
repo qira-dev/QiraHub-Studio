@@ -687,7 +687,7 @@ pub(super) static ISO_KEYS: [(&str, &str); 363] = [
 ///
 /// The registry is followed by the two identifiers Whisper's language-ID emits
 /// that are not ISO 639-1: `jw` (a retired ISO 639-1 code) and `yue` (ISO 639-3).
-pub(super) static ISO_639_1_ROWS: [(&str, &str); 187] = [
+pub(super) static ISO_639_1_ROWS: [(&str, &str); 188] = [
     ("aa", "Afar"),
     ("ab", "Abkhazian"),
     ("ae", "Avestan"),
@@ -703,6 +703,7 @@ pub(super) static ISO_639_1_ROWS: [(&str, &str); 187] = [
     ("ba", "Bashkir"),
     ("be", "Belarusian"),
     ("bg", "Bulgarian"),
+    ("bh", "Bihari languages"),
     ("bi", "Bislama"),
     ("bm", "Bambara"),
     ("bn", "Bengali"),

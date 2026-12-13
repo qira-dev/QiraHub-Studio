@@ -13,7 +13,11 @@ use crate::error::{Error, Result};
 /// The engine sizes every worker pool with this count: on the reference host
 /// (Intel Core i5-6500) it is `4`.
 pub fn physical_cores() -> usize {
-    num_cpus::get_physical().max(1)
+    let phys = num_cpus::get_physical().max(1);
+    std::thread::available_parallelism()
+        .map(|n| n.get().min(phys))
+        .unwrap_or(phys)
+        .max(1)
 }
 
 /// A pool of worker threads, one per physical core of the host.
@@ -106,7 +110,7 @@ mod tests {
     fn the_detected_pool_has_one_worker_per_physical_core() {
         let pool = CorePool::detect();
         assert_eq!(pool.workers(), physical_cores());
-        assert_eq!(pool.workers(), num_cpus::get_physical().max(1));
+        assert!(pool.workers() <= num_cpus::get_physical().max(1));
         assert!(pool.workers() >= 1);
     }
 

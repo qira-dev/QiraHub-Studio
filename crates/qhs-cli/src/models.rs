@@ -73,7 +73,7 @@ pub fn default_manifest() -> Vec<ModelSpec> {
         ModelSpec {
             id: "whisper-large-v3-turbo-q8_0".to_owned(),
             filename: "ggml-large-v3-turbo-q8_0.gguf".to_owned(),
-            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin".to_owned(),
+            url: "https://huggingface.co/qira-dev/QiraHub-Studio-Models/resolve/main/ggml-large-v3-turbo-q8_0.gguf".to_owned(),
             size_bytes: 874_188_075,
             sha256: "e05b51d707f8d3877b7f554b4d2a5c324a6f33b705b2e6a4f387c11c6c6f9b1a".to_owned(),
             role: ModelRole::AsrPrecision,
@@ -81,7 +81,7 @@ pub fn default_manifest() -> Vec<ModelSpec> {
         ModelSpec {
             id: "whisper-small-q8_0".to_owned(),
             filename: "ggml-small-q8_0.gguf".to_owned(),
-            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin".to_owned(),
+            url: "https://huggingface.co/qira-dev/QiraHub-Studio-Models/resolve/main/ggml-small-q8_0.gguf".to_owned(),
             size_bytes: 264_464_607,
             sha256: "1e8f9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f".to_owned(),
             role: ModelRole::AsrFast,

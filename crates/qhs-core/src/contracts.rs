@@ -49,6 +49,33 @@ pub struct MasterSegment {
     pub words: Vec<WordSpan>,
 }
 
+impl MasterSegment {
+    /// Validates timestamps and `[0.0, 1.0]` probability invariants.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.end_ms < self.start_ms {
+            return Err(format!("segment {} ends before it starts", self.id));
+        }
+        if !self.lang_prob.is_finite() || !(0.0..=1.0).contains(&self.lang_prob) {
+            return Err(format!(
+                "segment {} has an out-of-range language probability",
+                self.id
+            ));
+        }
+        for word in &self.words {
+            if word.end_ms < word.start_ms {
+                return Err(format!("word `{}` ends before it starts", word.word));
+            }
+            if !word.prob.is_finite() || !(0.0..=1.0).contains(&word.prob) {
+                return Err(format!(
+                    "word `{}` has an out-of-range probability",
+                    word.word
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The complete transcript of a job before it is translated.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MasterTranscript {

@@ -859,10 +859,14 @@ fn generate_csprng_bearer_token() -> Result<String> {
 }
 
 fn is_allowed_origin(origin: &str) -> bool {
-    origin == "null"
-        || origin.starts_with("http://127.0.0.1")
-        || origin.starts_with("http://localhost")
-        || origin.starts_with("http://[::1]")
+    for prefix in ["http://127.0.0.1", "http://localhost", "http://[::1]"] {
+        if let Some(rest) = origin.strip_prefix(prefix)
+            && (rest.is_empty() || rest.starts_with(':') || rest.starts_with('/'))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

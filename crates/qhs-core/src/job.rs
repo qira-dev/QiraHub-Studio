@@ -20,7 +20,7 @@ const WINDOW_BYTES: u64 = 64 * 1024;
 
 /// Marks the hashed input as a job key of this input format, so that a later
 /// format change never computes a key that collides with an older checkpoint.
-const DOMAIN: &[u8] = b"qhs/job-key/v1";
+const DOMAIN: &[u8] = b"qhs/job-key/v2";
 
 /// The media file and the settings that identify a job.
 ///
@@ -30,6 +30,8 @@ const DOMAIN: &[u8] = b"qhs/job-key/v1";
 pub struct JobSpec<'a> {
     /// The video or audio file to transcribe.
     pub media_path: &'a Path,
+    /// Zero-based audio track index (`None` normalizes to `0`).
+    pub audio_track: Option<usize>,
     /// Identity of the models the job's cached results depend on, the ASR
     /// model and the translation model, including their quantization.
     pub model_id: &'a str,
@@ -82,6 +84,8 @@ impl JobKey {
             spec.media_path,
         )?;
         feed(&mut hasher, &unix_nanos(modified).to_le_bytes());
+        let track = spec.audio_track.unwrap_or(0) as u64;
+        feed(&mut hasher, &track.to_le_bytes());
         feed(&mut hasher, spec.model_id.as_bytes());
         match spec.force_lang {
             // A language code is never empty, so an empty field means "no forced language".
@@ -229,6 +233,7 @@ mod tests {
     fn spec<'a>(media_path: &'a Path, target_langs: &'a [NllbLangCode]) -> JobSpec<'a> {
         JobSpec {
             media_path,
+            audio_track: None,
             model_id: "whisper-large-v3-turbo",
             force_lang: None,
             target_langs,
@@ -289,8 +294,18 @@ mod tests {
             model_id: "whisper-small",
             ..spec(&media, &targets)
         };
+        let track_0 = JobSpec {
+            audio_track: Some(0),
+            ..spec(&media, &targets)
+        };
+        let track_1 = JobSpec {
+            audio_track: Some(1),
+            ..spec(&media, &targets)
+        };
         assert_ne!(base, key(&forced));
         assert_ne!(base, key(&other_model));
+        assert_eq!(base, key(&track_0));
+        assert_ne!(base, key(&track_1));
     }
 
     #[test]
@@ -397,7 +412,7 @@ mod tests {
         let job_key = key(&spec(&media, &bengali()));
         assert_eq!(
             job_key.to_hex(),
-            "f82691899172b0a37c8db0bc3846bb7a40ffdd2cf86b719cce0e23cea3477c1e"
+            "46f34bf53c05e7e11c64ecc9368814273e6d04480eaedfec081dc610b0023d17"
         );
     }
 

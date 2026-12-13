@@ -3,7 +3,7 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -12,7 +12,6 @@ use std::{
     time::Instant,
 };
 
-use memmap2::Mmap;
 use qhs_asr::{AsrChunkDecoder, GgufFile, WhisperModel, transcribe_segments};
 use qhs_core::{
     EngineProfile, Iso639_1, NllbLangCode,
@@ -150,16 +149,46 @@ pub fn resolve_job_dir(cache_dir_override: Option<&Path>, job_id: &str) -> Resul
 
 /// Computes the deterministic `JobKey` for `cfg`.
 pub fn compute_job_key(cfg: &SubtitleJobConfig) -> Result<JobKey> {
-    let model_id = match cfg.profile {
+    let base_model_id = match cfg.profile {
         EngineProfile::Fast => "whisper-small-q8_0+nllb-600m-q4km",
         EngineProfile::Precision => "whisper-large-v3-turbo-q8_0+nllb-600m-q4km",
     };
+    let mut model_id = base_model_id.to_owned();
+    if let Ok(models_dir) = resolve_models_dir(cfg.model_dir.as_deref()) {
+        let asr_path = models_dir.join(asr_model_for_profile(cfg.profile));
+        if let Ok(meta) = fs::metadata(&asr_path)
+            && meta.is_file()
+        {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            model_id.push_str(&format!(":asr={}:{mtime}", meta.len()));
+        }
+    }
     Ok(JobKey::compute(&JobSpec {
         media_path: &cfg.video_path,
-        model_id,
+        audio_track: cfg.audio_track,
+        model_id: &model_id,
         force_lang: cfg.force_lang,
         target_langs: &cfg.target_langs,
     })?)
+}
+
+fn load_pcm_16k(audio_path: &Path) -> Result<Vec<f32>> {
+    let mut file = File::open(audio_path)?;
+    let byte_len = file.metadata()?.len();
+    if byte_len % 4 != 0 {
+        return Err(CliError::Media(format!(
+            "corrupt PCM cache `{}`: byte length {byte_len} is not a multiple of 4",
+            audio_path.display()
+        )));
+    }
+    let sample_count = (byte_len / 4) as usize;
+    let mut pcm = vec![0.0f32; sample_count];
+    file.read_exact(bytemuck::cast_slice_mut(&mut pcm))?;
+    Ok(pcm)
 }
 
 /// Runs the full subtitle generation pipeline using real GGUF models from `models_dir`.
@@ -207,7 +236,9 @@ where
         &mut on_progress,
     )?;
 
-    let sample_count = if cfg.resume && audio_path.is_file() && fs::metadata(&audio_path)?.len() > 0
+    let sample_count = if cfg.resume
+        && audio_path.is_file()
+        && fs::metadata(&audio_path).is_ok_and(|m| m.len() > 0 && m.len().is_multiple_of(4))
     {
         (fs::metadata(&audio_path)?.len() / 4) as usize
     } else {
@@ -245,11 +276,7 @@ where
     };
     let wal_writer = WalWriter::resume(&wal_path)?;
 
-    // Memory-map `audio.f32` once for zero-copy slice access across physical-core workers.
-    let audio_file = File::open(&audio_path)?;
-    #[allow(unsafe_code)]
-    let mmap = unsafe { Mmap::map(&audio_file)? };
-    let pcm_16k: &[f32] = bytemuck::cast_slice(&mmap);
+    let pcm_16k = load_pcm_16k(&audio_path)?;
 
     // Stage 3: ASR (Sequential stage handoff: drop WhisperModel before NLLB!)
     check_cancelled(cancel_flag, &job_dir, &mut record)?;
@@ -270,7 +297,7 @@ where
         let whisper = WhisperModel::from_gguf(&gguf)?;
         transcribe_segments(
             &whisper,
-            pcm_16k,
+            &pcm_16k,
             &segments,
             cfg.force_lang,
             Some(&wal_state),
@@ -278,7 +305,7 @@ where
             &pool,
         )?
     };
-    drop(mmap);
+    drop(pcm_16k);
 
     // Stage 4: Translation (only load NLLB if any target differs from detected source)
     check_cancelled(cancel_flag, &job_dir, &mut record)?;
@@ -382,7 +409,9 @@ where
         &mut on_progress,
     )?;
 
-    let sample_count = if cfg.resume && audio_path.is_file() && fs::metadata(&audio_path)?.len() > 0
+    let sample_count = if cfg.resume
+        && audio_path.is_file()
+        && fs::metadata(&audio_path).is_ok_and(|m| m.len() > 0 && m.len().is_multiple_of(4))
     {
         (fs::metadata(&audio_path)?.len() / 4) as usize
     } else {
@@ -419,10 +448,7 @@ where
     };
     let wal_writer = WalWriter::resume(&wal_path)?;
 
-    let audio_file = File::open(&audio_path)?;
-    #[allow(unsafe_code)]
-    let mmap = unsafe { Mmap::map(&audio_file)? };
-    let pcm_16k: &[f32] = bytemuck::cast_slice(&mmap);
+    let pcm_16k = load_pcm_16k(&audio_path)?;
 
     check_cancelled(cancel_flag, &job_dir, &mut record)?;
     update_stage(
@@ -439,14 +465,14 @@ where
     let wal_mtx = Mutex::new(wal_writer);
     let master = transcribe_segments(
         decoder,
-        pcm_16k,
+        &pcm_16k,
         &segments,
         cfg.force_lang,
         Some(&wal_state),
         Some(&wal_mtx),
         &pool,
     )?;
-    drop(mmap);
+    drop(pcm_16k);
 
     check_cancelled(cancel_flag, &job_dir, &mut record)?;
     update_stage(
@@ -918,6 +944,9 @@ fn parse_ts_ms(ts: &str) -> Result<u64> {
     let s: u64 = s_str
         .parse()
         .map_err(|_| CliError::InvalidArgs(format!("invalid seconds in `{ts}`")))?;
+    if !ms_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(CliError::InvalidArgs(format!("invalid millis in `{ts}`")));
+    }
     let ms_padded = format!("{ms_str:0<3}");
     let ms: u64 = ms_padded[..3]
         .parse()

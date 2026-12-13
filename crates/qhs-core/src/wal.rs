@@ -96,23 +96,7 @@ impl WalRecord {
                         segment.id
                     ));
                 }
-                if segment.end_ms < segment.start_ms {
-                    return Err(format!("segment {} ends before it starts", segment.id));
-                }
-                if !segment.lang_prob.is_finite() {
-                    return Err(format!(
-                        "segment {} has a non-finite language probability",
-                        segment.id
-                    ));
-                }
-                for word in &segment.words {
-                    if word.end_ms < word.start_ms {
-                        return Err(format!("word `{}` ends before it starts", word.word));
-                    }
-                    if !word.prob.is_finite() {
-                        return Err(format!("word `{}` has a non-finite probability", word.word));
-                    }
-                }
+                segment.validate()?;
             }
             Self::TrDone { .. } => {}
         }
@@ -247,17 +231,26 @@ impl WalState {
     /// newline is the write a crash interrupted, and is ignored. A complete
     /// line that is not a valid record is corruption, and is reported.
     fn replay_into(&mut self, mut input: impl BufRead, path: &Path) -> Result<()> {
+        const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
         let mut line = Vec::new();
         let mut number = 0;
         loop {
             line.clear();
-            let read = input
+            let read = (&mut input)
+                .take((MAX_RECORD_BYTES + 1) as u64)
                 .read_until(b'\n', &mut line)
                 .map_err(|source| Error::file_io("cannot read the checkpoint", path, source))?;
             if read == 0 {
                 return Ok(());
             }
             number += 1;
+            if line.len() > MAX_RECORD_BYTES {
+                return Err(corrupt(
+                    path,
+                    number,
+                    format!("record exceeds {MAX_RECORD_BYTES} bytes"),
+                ));
+            }
             if line.last() != Some(&b'\n') {
                 // The last write was interrupted before it finished the record.
                 return Ok(());

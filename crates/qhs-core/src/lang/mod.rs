@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn the_iso639_1_registry_is_sorted_and_distinct() {
-        assert_eq!(ISO_639_1_ROWS.len(), 187);
+        assert_eq!(ISO_639_1_ROWS.len(), 188);
         assert!(ISO_639_1_ROWS.windows(2).all(|pair| pair[0].0 < pair[1].0));
         assert_eq!(
             NllbLangCode::all()

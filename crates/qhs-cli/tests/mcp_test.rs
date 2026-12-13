@@ -141,7 +141,7 @@ fn mcp_http_enforces_bearer_token_and_origin_guard() {
 
     let srv = Arc::clone(&server);
     let handle = thread::spawn(move || {
-        for _ in 0..3 {
+        for _ in 0..4 {
             let (stream, _) = listener.accept().unwrap();
             srv.handle_http_connection(stream, token).unwrap();
         }
@@ -153,6 +153,13 @@ fn mcp_http_enforces_bearer_token_and_origin_guard() {
         "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.attacker\r\nAuthorization: Bearer secret-test-token-123\r\nContent-Length: 2\r\n\r\n{}",
     );
     assert!(resp1.starts_with("HTTP/1.1 403"), "{resp1}");
+
+    // 1b. Spoofed localhost-prefix Origin -> 403 Forbidden
+    let resp1b = send_http(
+        addr,
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost.evil.com\r\nAuthorization: Bearer secret-test-token-123\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    assert!(resp1b.starts_with("HTTP/1.1 403"), "{resp1b}");
 
     // 2. Missing/Wrong Bearer -> 401 Unauthorized
     let resp2 = send_http(
