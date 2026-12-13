@@ -36,6 +36,6 @@ Build **`QiraHub-Studio`** (CLI binary `qhs`): a hardware-agnostic, **Zero-FFmpe
 - `plan/04_TRANSLATION_AND_SUBTITLE_SPEC.md` — NLLB-200 INT4, sliding context window, NFC/BiDi wrapping, WAL checkpoint.
 - `plan/05_ROADMAP_PHASES.md` — Sequential Phases `0`–`11` with exact deliverables and exit criteria.
 - `plan/06_VERIFICATION_AND_BENCHMARKS.md` — Golden WER, chrF++, Timestamp IoU, crash-resume, RTF, Dubbing & 250-Track Muxer gates.
-- `plan/07_MCP_AND_AGENT_SPEC.md` — First-class MCP server (6 tools, async FIFO job queue, resources, progress), `SKILL.md`, Plugin, 4 Slash Commands & native Rust Hooks.
+- `plan/07_MCP_AND_AGENT_SPEC.md` & `ROADMAP_PHASE9_AGENT_CONTROL.md` — `v2.0.0` Phase 9 Agent Control Layer: 10 MCP tools (`sub_probe`, `sub_generate`, `sub_translate_srt`, `sub_status`, `sub_cancel`, `sub_models`, `media_probe`, `dub_generate`, `mux_passthrough`, `audio_decode`), 4 skills (`qhs-probe`, `qhs-subtitles`, `qhs-dubbing`, `qhs-remux-hdr`), 8 slash commands (`sub`, `sub-dual`, `sub-translate`, `sub-status`, `probe`, `dub`, `dub-ai`, `remux`), and 4 pure-Rust hooks (`pre-write`, `pre-decode`, `post-quality`, `post-passthrough`) with zero external `ffmpeg` or shell subprocesses.
 - `plan/08_DUBBING_AND_MUX_SPEC.md` — Phases 8–11 master spec: `CanonicalPlate`, `BS-RoFormer`, `single`/`specialist_chain`, Critic, Joint-Stereo `WSOLA`, `-16 LUFS`/`-1.0 dBTP`, `96/128 kbps` Opus/AAC, `oxideav-mkv` (`0.1 ms` `i16` Cluster tick guard, `250+` tracks), `qhs probe`.
 - `plan/PROGRESS.md` — Live phase & milestone status tracker.

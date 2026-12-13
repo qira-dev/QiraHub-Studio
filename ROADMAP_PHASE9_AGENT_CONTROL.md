@@ -123,21 +123,21 @@ CARGO_BUILD_JOBS=4 cargo clippy -p qhs-cli --all-targets -- -D warnings
 ---
 
 ### Batch 9.4 — 4 Skills, 8 Commands, Manifests, `AGENTS.md` & `plugin_parity_test.rs`
-**Status:** `- [ ]` Pending
+**Status:** `- [x]` Complete
 
-- [ ] **4 Domain-Isolated Skills (`plugin/skills/`):**
+- [x] **4 Domain-Isolated Skills (`plugin/skills/`):**
   - **Delete** legacy `plugin/skills/qhs/SKILL.md` so old subtitle-only rules cannot shadow `v2.0.0`.
   - Create 4 focused skills (`40–100` crisp lines each, valid YAML frontmatter `name` + `description`, explicit `Use when` / `Do NOT trigger when`, 1-to-1 `Allowed Tools` table, `Prohibited Actions` forbidding external `ffmpeg`/full-file dumps/silent overwrites, and `Failure & Recovery` mapping `ERR_*` codes):
     1. `plugin/skills/qhs-probe/SKILL.md`
     2. `plugin/skills/qhs-subtitles/SKILL.md`
     3. `plugin/skills/qhs-dubbing/SKILL.md`
     4. `plugin/skills/qhs-remux-hdr/SKILL.md`
-- [ ] **8 Single-Purpose Commands (`plugin/commands/`):**
+- [x] **8 Single-Purpose Commands (`plugin/commands/`):**
   - Update existing 4 (`sub.md`, `sub-dual.md`, `sub-translate.md`, `sub-status.md`) and create 4 new (`probe.md`, `dub.md`, `dub-ai.md`, `remux.md`) with YAML frontmatter (`description`, `argument-hint`), exact primary skill + MCP tool + CLI mapping, and fail-closed rules.
-- [ ] **Manifest & Docs (`plugin/.claude-plugin/plugin.json`, `plugin/mcp_config.json`, `AGENTS.md`):**
+- [x] **Manifest & Docs (`plugin/.claude-plugin/plugin.json`, `plugin/mcp_config.json`, `AGENTS.md`):**
   - Update `plugin/.claude-plugin/plugin.json` (`version: "2.0.0"` synced with `Cargo.toml`, keeping `"mcpServers": "./mcp_config.json"`, `"skills": "./skills"`, `"commands": "./commands"`, `"hooks": "./hooks/hooks.json"`).
   - Update `AGENTS.md` in repo root to accurately document `v2.0.0`, 10 MCP tools, 4 skills, 8 commands, and 4 hooks with zero `--ffmpeg-fallback` references.
-- [ ] **Automated Plugin Parity Test (`crates/qhs-cli/tests/plugin_parity_test.rs`):**
+- [x] **Automated Plugin Parity Test (`crates/qhs-cli/tests/plugin_parity_test.rs`):**
   - Parse `plugin.json`, `mcp_config.json`, `hooks.json`, all 8 `plugin/commands/*.md`, and all 4 `plugin/skills/*/SKILL.md`.
   - Assert:
     - Legacy `plugin/skills/qhs/SKILL.md` does not exist.
