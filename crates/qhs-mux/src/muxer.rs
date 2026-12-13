@@ -31,11 +31,11 @@ pub fn resolve_container_policy(req: &MuxRequest) -> (ContainerFormat, PathBuf, 
         .output_path
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mov"));
 
     if wants_mp4 && !req.force_mp4 && (total_tracks > 4 || has_opus || has_ass || has_vp9) {
         warnings.push(
-            "Requested .mp4 with >4 tracks, Opus, ASS, or VP9; defaulting to .mkv container"
+            "Requested .mp4/.mov with >4 tracks, Opus, ASS, or VP9; defaulting to .mkv container"
                 .to_owned(),
         );
         return (
@@ -71,6 +71,28 @@ pub fn mux_single_pass(req: &MuxRequest) -> Result<MuxReport> {
         return Err(MuxError::InvalidInput(format!(
             "track count {total_tracks} exceeds MAX_MUX_TRACKS ({MAX_MUX_TRACKS})"
         )));
+    }
+    for (idx, a) in req.audio_tracks.iter().enumerate() {
+        let mut prev_pts = 0u64;
+        for (pi, p) in a.packets.iter().enumerate() {
+            if pi > 0 && p.pts_ns < prev_pts {
+                return Err(MuxError::InvalidInput(format!(
+                    "audio track {idx} has non-monotonic PTS ({} < {prev_pts})",
+                    p.pts_ns
+                )));
+            }
+            prev_pts = p.pts_ns;
+        }
+    }
+    for (idx, s) in req.subtitle_tracks.iter().enumerate() {
+        for c in &s.cues {
+            if c.end_ms < c.start_ms {
+                return Err(MuxError::InvalidInput(format!(
+                    "subtitle track {idx} has cue with end_ms < start_ms ({} < {})",
+                    c.end_ms, c.start_ms
+                )));
+            }
+        }
     }
 
     let (container, final_path, warnings) = resolve_container_policy(req);

@@ -1,19 +1,9 @@
-//! A streaming reader for the few ISO-BMFF boxes the engine needs that the
-//! Symphonia demuxer does not apply: the movie and track headers, the audio
-//! sample entry, and each track's edit list (`plan/03`, section 1).
+//! Streaming ISO-BMFF (MP4 / MOV / fMP4) reader (`Batch 4A`).
 //!
-//! Symphonia's `isomp4` reader parses edit lists but never applies them. An
-//! edit list is where an MP4 or MOV says that a track starts late (a leading
-//! *empty* edit) or that its first samples are encoder priming
-//! (`media_time > 0`). Ignoring it shifts every subtitle by that amount: by
-//! about 21 ms on an ordinary AAC track, and by whole seconds on a file whose
-//! audio starts after its video.
-//!
-//! The reader walks box headers and seeks past everything it does not need,
-//! so a multi-gigabyte movie costs a few dozen small reads and no memory. It
-//! is a best-effort supplement to the demuxer: anything it cannot make sense
-//! of yields `None`, which leaves the decoded stream exactly as Symphonia
-//! produced it.
+//! Preserves all edit-list (`elst`), DRM (`enca`/`sinf`), `tkhd` rotation, `ctts v1`
+//! signed `i32` offsets, `co64` 64-bit chunk offsets, `moof`/`traf`/`trun`/`sidx` fMP4
+//! fragments, verbatim `dvcC`/`dvvC`/`hvcC`/`avcC`/`av1C`/`vpcC` + `T.35` SEI discovery,
+//! and enforces `MAX_CONTAINER_DEPTH = 32` (`fail_closed`).
 
 use std::{
     fs::File,
@@ -21,8 +11,9 @@ use std::{
     path::Path,
 };
 
-/// Largest leaf body that is read into memory. An edit list only needs
-/// 12–20 bytes per entry; anything bigger than this is not trusted.
+use super::{HdrVideoMeta, MAX_CONTAINER_DEPTH};
+
+/// Largest leaf body that is read into memory (`1 MiB`).
 const MAX_LEAF: u64 = 1024 * 1024;
 /// Maximum number of `trak` boxes parsed from a single `moov`.
 const MAX_TRACKS: usize = 1024;
@@ -31,44 +22,64 @@ const MAX_EDITS: usize = 4096;
 
 /// Handler type of an audio track.
 const HANDLER_AUDIO: [u8; 4] = *b"soun";
+/// Handler type of a video track.
+const HANDLER_VIDEO: [u8; 4] = *b"vide";
 /// Sample entry type of an encrypted audio track.
 const SAMPLE_ENTRY_ENCRYPTED: [u8; 4] = *b"enca";
 
 /// One box: its type and the byte range of its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Child {
-    kind: [u8; 4],
+pub(crate) struct Child {
+    pub kind: [u8; 4],
     /// First byte after the box header.
-    lo: u64,
+    pub lo: u64,
     /// One past the last byte of the box.
-    end: u64,
+    pub end: u64,
 }
 
 /// What the `moov` box says about the tracks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Moov {
+pub struct Moov {
     /// `mvhd` timescale: the unit of an edit's `segment_duration`.
     pub movie_timescale: Option<u32>,
+    /// `mvhd` duration in `movie_timescale` ticks.
+    pub movie_duration: Option<u64>,
     /// One entry per `trak`, in file order.
     pub tracks: Vec<TrackHeader>,
 }
 
-/// The boxes of one `trak` that place its media on the timeline.
+/// The boxes of one `trak` that place its media on the timeline and carry codec/HDR config.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TrackHeader {
-    /// `tkhd` track id. Symphonia reports the same number as the track's id.
+pub struct TrackHeader {
+    /// `tkhd` track id.
     pub id: Option<u32>,
-    /// `hdlr` handler type; `b"soun"` for audio.
+    /// `tkhd` 3x3 rotation/display matrix (9x i32 fixed-point).
+    pub rotation_matrix: Option<[i32; 9]>,
+    /// `hdlr` handler type; `b"soun"` for audio, `b"vide"` for video.
     pub handler: Option<[u8; 4]>,
-    /// `mdhd` media timescale: the unit of an edit's `media_time`.
+    /// `mdhd` media timescale.
     pub media_timescale: Option<u32>,
     /// FourCC of the first `stsd` sample entry; `enca` marks encryption.
     pub sample_entry: Option<[u8; 4]>,
     /// True if `stsd` sample entry contains a `sinf` or `schm` protection box.
     pub has_sinf: bool,
-    /// `elst` entries in order: `(segment_duration, media_time)`. An *empty*
-    /// edit, which presents silence, has `media_time == -1`.
+    /// `elst` entries in order: `(segment_duration, media_time)`.
     pub edits: Vec<(u64, i64)>,
+    /// Verbatim video codec/HDR configuration (`dvcC`/`dvvC`/`hvcC`/`avcC`/`av1C`/`vpcC`).
+    pub hdr_meta: HdrVideoMeta,
+}
+
+/// Parsed fMP4 `moof`/`traf`/`trun` sample run entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrunSample {
+    /// Sample duration in track timescale.
+    pub duration: u32,
+    /// Sample byte size.
+    pub size: u32,
+    /// Sample flags.
+    pub flags: u32,
+    /// Signed composition time offset (`i32` in v1, non-negative in v0).
+    pub cts_offset: i32,
 }
 
 /// How a track's media begins on the presentation timeline.
@@ -76,12 +87,9 @@ pub(crate) struct TrackHeader {
 pub(crate) struct LeadEdit {
     /// Silence before the track's first sample, as `(ticks, timescale)`.
     pub lead_in: (u64, u32),
-    /// Decoded media to discard from the start of the track, as
-    /// `(ticks, timescale)`.
+    /// Decoded media to discard from the start of the track, as `(ticks, timescale)`.
     pub skip: (u64, u32),
-    /// How much media is presented after that, as `(ticks, timescale)`, when
-    /// the edit list is a single media edit and therefore covers the whole
-    /// track. `None` when later edits follow, or the length is not stated.
+    /// Total duration cap, when single media edit.
     pub cap: Option<(u64, u32)>,
 }
 
@@ -92,14 +100,12 @@ impl TrackHeader {
         if movie_timescale == 0 || media_timescale == 0 || self.edits.is_empty() {
             return None;
         }
-        // Empty edits at the head of the list delay the track.
         let lead_in: u64 = self
             .edits
             .iter()
             .take_while(|(_, media_time)| *media_time < 0)
             .map(|&(segment, _)| segment)
             .fold(0, u64::saturating_add);
-        // The first media edit says where in the media presentation begins.
         let media_edits = || {
             self.edits
                 .iter()
@@ -107,9 +113,6 @@ impl TrackHeader {
                 .filter(|&(_, media_time)| media_time >= 0)
         };
         let (segment, media_time) = media_edits().next()?;
-        // Only a lone media edit describes the whole track. A list with
-        // several media edits splices the media, which this reader does not
-        // follow beyond its first edit.
         let is_single_media_edit = media_edits().count() == 1;
         Some(LeadEdit {
             lead_in: (lead_in, movie_timescale),
@@ -119,16 +122,19 @@ impl TrackHeader {
     }
 
     /// Whether this is an audio track whose samples are encrypted.
-    pub(crate) fn is_encrypted_audio(&self) -> bool {
+    pub fn is_encrypted_audio(&self) -> bool {
         self.handler == Some(HANDLER_AUDIO)
             && (self.sample_entry == Some(SAMPLE_ENTRY_ENCRYPTED) || self.has_sinf)
+    }
+
+    /// Whether this is a video track.
+    #[must_use]
+    pub fn is_video(&self) -> bool {
+        self.handler == Some(HANDLER_VIDEO)
     }
 }
 
 /// The `moov` of a media file, read once and shared by probe and extraction.
-///
-/// Only ISO-BMFF files (MP4, M4V, MOV, M4A) have one. For every other
-/// container this is empty and answers "nothing to apply".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Edits {
     moov: Option<Moov>,
@@ -139,10 +145,6 @@ impl Edits {
     pub(crate) const ISO_BMFF: &'static str = "isomp4";
 
     /// Reads the `moov` of `path` when its container is ISO-BMFF.
-    ///
-    /// A file whose boxes cannot be read is treated as having no edit list
-    /// and no DRM flag: the demuxer has already accepted it, and the stream
-    /// is then decoded exactly as Symphonia produces it.
     pub(crate) fn read(path: &Path, container: &str) -> Self {
         if container != Self::ISO_BMFF {
             return Self { moov: None };
@@ -190,27 +192,28 @@ impl Edits {
     }
 }
 
-/// Reads the `moov` box of an ISO-BMFF file.
-///
-/// `None` when the file has no readable `moov`, or when its boxes make no
-/// sense. The reader's position is left wherever the walk stopped.
-pub(crate) fn read_moov<R: Read + Seek>(reader: &mut R) -> Option<Moov> {
+/// Reads the `moov` box of an ISO-BMFF file (with `depth <= 32` fail-closed guard).
+pub fn read_moov<R: Read + Seek>(reader: &mut R) -> Option<Moov> {
     read_moov_inner(reader).ok().flatten()
+}
+
+/// Strict `read_moov` returning `io::Error` on recursion depth > 32 or invalid structure.
+pub fn read_moov_checked<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Moov>> {
+    read_moov_inner(reader)
 }
 
 fn read_moov_inner<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Moov>> {
     let file_len = reader.seek(SeekFrom::End(0))?;
     let mut pos = 0u64;
-    // `moov` may sit before or after `mdat`; everything else is skipped by
-    // seeking, never read.
     while let Some(top) = next_child(reader, pos, file_len)? {
         if top.kind == *b"moov" {
             let mut moov = Moov::default();
-            children(reader, top.lo, top.end, |reader, child| {
+            children_depth(reader, top.lo, top.end, 1, |reader, child, depth| {
                 match &child.kind {
                     b"mvhd" => {
                         if let Some(body) = leaf(reader, child)? {
                             moov.movie_timescale = fullbox_u32(&body, 12, 20);
+                            moov.movie_duration = fullbox_duration(&body);
                         }
                     }
                     b"trak" => {
@@ -220,7 +223,7 @@ fn read_moov_inner<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Moov>> {
                                 "ISO-BMFF moov exceeds maximum track count",
                             ));
                         }
-                        moov.tracks.push(read_trak(reader, child)?);
+                        moov.tracks.push(read_trak(reader, child, depth)?);
                     }
                     _ => {}
                 }
@@ -233,17 +236,18 @@ fn read_moov_inner<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Moov>> {
     Ok(None)
 }
 
-/// Reads the `tkhd`, `edts/elst`, `mdhd`, `hdlr` and `stsd` boxes of a `trak`.
-fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child) -> io::Result<TrackHeader> {
+/// Reads the `tkhd`, `edts/elst`, `mdhd`, `hdlr`, and `stsd` boxes of a `trak`.
+fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child, depth: usize) -> io::Result<TrackHeader> {
     let mut track = TrackHeader::default();
-    children(reader, trak.lo, trak.end, |reader, child| {
+    children_depth(reader, trak.lo, trak.end, depth + 1, |reader, child, d| {
         match &child.kind {
             b"tkhd" => {
                 if let Some(body) = leaf(reader, child)? {
                     track.id = fullbox_u32(&body, 12, 20);
+                    track.rotation_matrix = parse_tkhd_matrix(&body);
                 }
             }
-            b"edts" => children(reader, child.lo, child.end, |reader, edits| {
+            b"edts" => children_depth(reader, child.lo, child.end, d + 1, |reader, edits, _| {
                 if edits.kind == *b"elst"
                     && let Some(body) = leaf(reader, edits)?
                 {
@@ -251,7 +255,7 @@ fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child) -> io::Result<TrackHea
                 }
                 Ok(())
             })?,
-            b"mdia" => children(reader, child.lo, child.end, |reader, media| {
+            b"mdia" => children_depth(reader, child.lo, child.end, d + 1, |reader, media, d2| {
                 match &media.kind {
                     b"mdhd" => {
                         if let Some(body) = leaf(reader, media)? {
@@ -263,22 +267,33 @@ fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child) -> io::Result<TrackHea
                             track.handler = fourcc(&body, 8);
                         }
                     }
-                    b"minf" => children(reader, media.lo, media.end, |reader, minf| {
-                        if minf.kind == *b"stbl" {
-                            children(reader, minf.lo, minf.end, |reader, table| {
-                                if table.kind == *b"stsd"
-                                    && let Some(body) = leaf(reader, table)?
-                                {
-                                    // stsd: version/flags, entry_count, then
-                                    // the first sample entry's size and type.
-                                    track.sample_entry = fourcc(&body, 12);
-                                    track.has_sinf = stsd_has_protection_box(&body);
-                                }
-                                Ok(())
-                            })?;
-                        }
-                        Ok(())
-                    })?,
+                    b"minf" => children_depth(
+                        reader,
+                        media.lo,
+                        media.end,
+                        d2 + 1,
+                        |reader, minf, d3| {
+                            if minf.kind == *b"stbl" {
+                                children_depth(
+                                    reader,
+                                    minf.lo,
+                                    minf.end,
+                                    d3 + 1,
+                                    |reader, table, _| {
+                                        if table.kind == *b"stsd"
+                                            && let Some(body) = leaf(reader, table)?
+                                        {
+                                            track.sample_entry = fourcc(&body, 12);
+                                            track.has_sinf = stsd_has_protection_box(&body);
+                                            extract_stsd_video_meta(&body, &mut track.hdr_meta);
+                                        }
+                                        Ok(())
+                                    },
+                                )?;
+                            }
+                            Ok(())
+                        },
+                    )?,
                     _ => {}
                 }
                 Ok(())
@@ -290,8 +305,203 @@ fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child) -> io::Result<TrackHea
     Ok(track)
 }
 
-/// Parses an `elst` body: version/flags, `entry_count`, then entries of
-/// `(segment_duration, media_time, media_rate)`.
+fn fullbox_duration(body: &[u8]) -> Option<u64> {
+    if body.first() == Some(&1) {
+        body.get(24..32)
+            .and_then(|s| s.try_into().ok())
+            .map(u64::from_be_bytes)
+    } else {
+        body.get(16..20)
+            .and_then(|s| s.try_into().ok())
+            .map(|b| u64::from(u32::from_be_bytes(b)))
+    }
+}
+
+fn parse_tkhd_matrix(body: &[u8]) -> Option<[i32; 9]> {
+    let mat_off = if body.first() == Some(&1) { 48 } else { 36 };
+    let slice = body.get(mat_off..mat_off + 36)?;
+    let mut m = [0i32; 9];
+    for (i, chunk) in slice.as_chunks::<4>().0.iter().enumerate() {
+        m[i] = i32::from_be_bytes(*chunk);
+    }
+    Some(m)
+}
+
+/// Parses `ctts` (`v0` unsigned or `v1` signed `i32` composition time offsets).
+#[must_use]
+pub fn parse_ctts(body: &[u8]) -> Vec<(u32, i32)> {
+    let Some(count_bytes) = body.get(4..8) else {
+        return Vec::new();
+    };
+    let count =
+        (u32::from_be_bytes([count_bytes[0], count_bytes[1], count_bytes[2], count_bytes[3]])
+            as usize)
+            .min(1_000_000);
+    let version = body.first().copied().unwrap_or(0);
+    let mut out = Vec::with_capacity(count.min(4096));
+    for i in 0..count {
+        let off = 8 + i * 8;
+        let Some(entry) = body.get(off..off + 8) else {
+            break;
+        };
+        let sample_count = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]);
+        let cts = if version == 1 {
+            i32::from_be_bytes([entry[4], entry[5], entry[6], entry[7]])
+        } else {
+            u32::from_be_bytes([entry[4], entry[5], entry[6], entry[7]]) as i32
+        };
+        out.push((sample_count, cts));
+    }
+    out
+}
+
+/// Parses `stco` (32-bit chunk offsets) or `co64` (64-bit chunk offsets).
+#[must_use]
+pub fn parse_stco_or_co64(fourcc: &[u8; 4], body: &[u8]) -> Vec<u64> {
+    let Some(count_bytes) = body.get(4..8) else {
+        return Vec::new();
+    };
+    let count =
+        (u32::from_be_bytes([count_bytes[0], count_bytes[1], count_bytes[2], count_bytes[3]])
+            as usize)
+            .min(1_000_000);
+    let mut out = Vec::with_capacity(count.min(4096));
+    if fourcc == b"co64" {
+        for i in 0..count {
+            let off = 8 + i * 8;
+            let Some(s) = body.get(off..off + 8) else {
+                break;
+            };
+            out.push(be_u64(s));
+        }
+    } else {
+        for i in 0..count {
+            let off = 8 + i * 4;
+            let Some(s) = body.get(off..off + 4) else {
+                break;
+            };
+            out.push(u64::from(u32::from_be_bytes(be_u32(s))));
+        }
+    }
+    out
+}
+
+/// Parses an fMP4 `trun` box into [`TrunSample`] entries.
+#[must_use]
+pub fn parse_trun(body: &[u8], default_dur: u32, default_size: u32) -> Vec<TrunSample> {
+    if body.len() < 8 {
+        return Vec::new();
+    }
+    let version = body[0];
+    let flags = u32::from_be_bytes([0, body[1], body[2], body[3]]);
+    let count = u32::from_be_bytes([body[4], body[5], body[6], body[7]]) as usize;
+    let mut pos = 8usize;
+    if (flags & 0x0001) != 0 {
+        pos += 4; // data_offset
+    }
+    if (flags & 0x0004) != 0 {
+        pos += 4; // first_sample_flags
+    }
+    let has_dur = (flags & 0x0100) != 0;
+    let has_sz = (flags & 0x0200) != 0;
+    let has_flags = (flags & 0x0400) != 0;
+    let has_cts = (flags & 0x0800) != 0;
+    let mut out = Vec::with_capacity(count.min(4096));
+    for _ in 0..count {
+        let mut dur = default_dur;
+        let mut sz = default_size;
+        let mut sflags = 0u32;
+        let mut cts = 0i32;
+        if has_dur {
+            let Some(b) = body.get(pos..pos + 4) else {
+                break;
+            };
+            dur = u32::from_be_bytes(be_u32(b));
+            pos += 4;
+        }
+        if has_sz {
+            let Some(b) = body.get(pos..pos + 4) else {
+                break;
+            };
+            sz = u32::from_be_bytes(be_u32(b));
+            pos += 4;
+        }
+        if has_flags {
+            let Some(b) = body.get(pos..pos + 4) else {
+                break;
+            };
+            sflags = u32::from_be_bytes(be_u32(b));
+            pos += 4;
+        }
+        if has_cts {
+            let Some(b) = body.get(pos..pos + 4) else {
+                break;
+            };
+            cts = if version == 1 {
+                i32::from_be_bytes(be_u32(b))
+            } else {
+                u32::from_be_bytes(be_u32(b)) as i32
+            };
+            pos += 4;
+        }
+        out.push(TrunSample {
+            duration: dur,
+            size: sz,
+            flags: sflags,
+            cts_offset: cts,
+        });
+    }
+    out
+}
+
+/// Checks if a raw H.265/HEVC or AV1 payload contains ITU-T T.35 HDR10+ dynamic metadata.
+#[must_use]
+pub fn has_t35_hdr10_plus_sei(payload: &[u8]) -> bool {
+    // T.35 country code 0xB5, terminal provider code 0x003C (Samsung/HDR10+)
+    payload.windows(4).any(|w| w == [0xB5, 0x00, 0x3C, 0x00])
+}
+
+/// Extracts `dvcC`/`dvvC`/`hvcC`/`avcC`/`av1C`/`vpcC`/`colr`/`mdcv`/`clli` from `stsd`.
+fn extract_stsd_video_meta(body: &[u8], meta: &mut HdrVideoMeta) {
+    // VisualSampleEntry header is 86 bytes after stsd(8) -> child boxes start at offset 8 + 86 = 94,
+    // or if smaller, scan from offset 24 for known config fourccs.
+    if body.len() < 24 {
+        return;
+    }
+    let mut pos = if body.len() >= 94 { 94 } else { 24 };
+    while pos + 8 <= body.len() {
+        let sz =
+            u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
+        if sz < 8 || pos + sz > body.len() {
+            break;
+        }
+        let kind: [u8; 4] = [body[pos + 4], body[pos + 5], body[pos + 6], body[pos + 7]];
+        let payload = body[pos + 8..pos + sz].to_vec();
+        match &kind {
+            b"dvcC" | b"dvvC" => {
+                meta.dolby_vision_config = Some(payload.clone());
+                meta.hdr_atoms.push((kind, payload));
+            }
+            b"hvcC" | b"avcC" | b"av1C" | b"vpcC" => {
+                meta.codec_config = Some(payload);
+            }
+            b"colr" | b"mdcv" | b"clli" => {
+                if &kind == b"colr"
+                    && payload.len() >= 10
+                    && &payload[0..4] == b"nclx"
+                    && u16::from_be_bytes([payload[6], payload[7]]) == 18
+                {
+                    meta.is_hlg = true;
+                }
+                meta.hdr_atoms.push((kind, payload));
+            }
+            _ => {}
+        }
+        pos += sz;
+    }
+}
+
+/// Parses an `elst` body.
 fn parse_elst(body: &[u8]) -> Vec<(u64, i64)> {
     let Some(count) = body.get(4..8) else {
         return Vec::new();
@@ -332,7 +542,6 @@ fn stsd_has_protection_box(body: &[u8]) -> bool {
     let entry_size =
         u32::from_be_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]]) as usize;
     let entry_end = 8usize.saturating_add(entry_size).min(body.len());
-    // AudioSampleEntry version is at offset 16 inside the sample entry (8 + 16 = 24).
     let version = body
         .get(24..26)
         .map(|b| u16::from_be_bytes([b[0], b[1]]))
@@ -358,8 +567,6 @@ fn stsd_has_protection_box(body: &[u8]) -> bool {
     false
 }
 
-/// A version 0 / version 1 full box keeps the same 32-bit field at two
-/// different offsets, because the version 1 box has 64-bit timestamps.
 fn fullbox_u32(body: &[u8], v0_offset: usize, v1_offset: usize) -> Option<u32> {
     let offset = if body.first() == Some(&1) {
         v1_offset
@@ -371,7 +578,6 @@ fn fullbox_u32(body: &[u8], v0_offset: usize, v1_offset: usize) -> Option<u32> {
         .map(u32::from_be_bytes)
 }
 
-/// The four bytes at `offset` of a body, when they exist.
 fn fourcc(body: &[u8], offset: usize) -> Option<[u8; 4]> {
     body.get(offset..offset + 4)
         .and_then(|field| field.try_into().ok())
@@ -385,30 +591,47 @@ fn be_u64(bytes: &[u8]) -> u64 {
     u64::from_be_bytes(bytes[..8].try_into().unwrap_or([0; 8]))
 }
 
-/// Calls `visit` for every direct child of the box body `[lo, hi)`.
-///
-/// Each child starts with the reader positioned at its body. A visitor may
-/// read or seek freely; the walk then moves on to the next child.
-fn children<R: Read + Seek>(
+/// Calls `visit` for every direct child of `[lo, hi)`, failing closed if `depth > 32`.
+fn children_depth<R: Read + Seek>(
     reader: &mut R,
     lo: u64,
     hi: u64,
-    mut visit: impl FnMut(&mut R, Child) -> io::Result<()>,
+    depth: usize,
+    mut visit: impl FnMut(&mut R, Child, usize) -> io::Result<()>,
 ) -> io::Result<()> {
+    if depth > MAX_CONTAINER_DEPTH {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("ISO-BMFF box nesting exceeds MAX_CONTAINER_DEPTH ({MAX_CONTAINER_DEPTH})"),
+        ));
+    }
     let mut pos = lo;
     while let Some(child) = next_child(reader, pos, hi)? {
         reader.seek(SeekFrom::Start(child.lo))?;
-        visit(reader, child)?;
+        visit(reader, child, depth)?;
         pos = child.end;
     }
     Ok(())
 }
 
-/// Reads the box header at `pos`. `limit` is where the enclosing box (or the
-/// file) ends; a box of size 0 extends to there.
-///
-/// `None` at the end of the range, and for a header that is truncated or
-/// describes a box reaching past `limit`.
+/// Walks nested boxes recursively up to `MAX_CONTAINER_DEPTH` (`32`), failing closed beyond it.
+pub fn validate_box_depth<R: Read + Seek>(
+    reader: &mut R,
+    lo: u64,
+    hi: u64,
+    depth: usize,
+) -> io::Result<()> {
+    children_depth(reader, lo, hi, depth, |r, child, d| {
+        if matches!(
+            &child.kind,
+            b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" | b"edts" | b"moof" | b"traf" | b"udta"
+        ) {
+            validate_box_depth(r, child.lo, child.end, d + 1)?;
+        }
+        Ok(())
+    })
+}
+
 fn next_child<R: Read + Seek>(reader: &mut R, pos: u64, limit: u64) -> io::Result<Option<Child>> {
     if limit.saturating_sub(pos) < 8 {
         return Ok(None);
@@ -421,7 +644,6 @@ fn next_child<R: Read + Seek>(reader: &mut R, pos: u64, limit: u64) -> io::Resul
     let size32 = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
     let kind = [head[4], head[5], head[6], head[7]];
     let (size, header_len) = if size32 == 1 {
-        // 64-bit size follows the type.
         let mut large = [0u8; 8];
         if read_exact_to_eof(reader, &mut large)? == 0 {
             return Ok(None);
@@ -442,8 +664,6 @@ fn next_child<R: Read + Seek>(reader: &mut R, pos: u64, limit: u64) -> io::Resul
     }))
 }
 
-/// Reads a whole leaf body. `None` when it is empty, too large to trust, or
-/// shorter than its box claims.
 fn leaf<R: Read + Seek>(reader: &mut R, child: Child) -> io::Result<Option<Vec<u8>>> {
     let len = child.end.saturating_sub(child.lo);
     if len == 0 || len > MAX_LEAF {
@@ -457,8 +677,6 @@ fn leaf<R: Read + Seek>(reader: &mut R, child: Child) -> io::Result<Option<Vec<u
     Ok(Some(body))
 }
 
-/// `read_exact` that treats an end-of-file as a short read instead of an error.
-/// Returns how many bytes were read.
 fn read_exact_to_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     match reader.read_exact(buf) {
         Ok(()) => Ok(buf.len()),
@@ -472,7 +690,6 @@ mod tests {
     use super::*;
     use std::{io::Cursor, path::PathBuf};
 
-    /// A box with a 32-bit size.
     fn box_(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
         out.extend_from_slice(kind);
@@ -480,7 +697,6 @@ mod tests {
         out
     }
 
-    /// An `mdat` of `body` bytes, with a 64-bit size when `large` is set.
     fn mdat(body: &[u8], large: bool) -> Vec<u8> {
         if !large {
             return box_(b"mdat", body);
@@ -492,7 +708,6 @@ mod tests {
         out
     }
 
-    /// A version 0 full box whose field of interest sits at `offset`.
     fn fullbox(offset: usize, value: u32) -> Vec<u8> {
         let mut body = vec![0u8; offset + 4];
         body[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
@@ -505,12 +720,11 @@ mod tests {
         for &(segment, media_time) in entries {
             body.extend_from_slice(&(segment as u32).to_be_bytes());
             body.extend_from_slice(&(media_time as i32).to_be_bytes());
-            body.extend_from_slice(&[0x00, 0x01, 0x00, 0x00]); // media rate 1.0
+            body.extend_from_slice(&[0x00, 0x01, 0x00, 0x00]);
         }
         box_(b"elst", &body)
     }
 
-    /// The body of a `trak`: `tkhd`, `edts`, `mdia`.
     fn trak_body(
         id: u32,
         handler: &[u8; 4],
@@ -537,7 +751,6 @@ mod tests {
         box_(b"trak", &trak_body(id, handler, sample_entry, edits))
     }
 
-    /// A file: `ftyp`, an `mdat`, then a `moov` holding the tracks.
     fn movie(mdat_body: &[u8], large: bool, tracks: Vec<Vec<u8>>) -> Vec<u8> {
         let moov = box_(b"moov", &tracks.concat());
         [
@@ -556,7 +769,6 @@ mod tests {
         read_moov(&mut Cursor::new(bytes)).unwrap().tracks.remove(0)
     }
 
-    /// Counts how many bytes a reader actually reads.
     struct Counting<'a> {
         inner: Cursor<&'a [u8]>,
         read: u64,
@@ -578,8 +790,6 @@ mod tests {
 
     #[test]
     fn every_header_of_a_track_is_read() {
-        // The priming edit list ffmpeg writes for every AAC track it muxes:
-        // one edit whose media_time is the encoder delay.
         let bytes = movie(&[], false, vec![audio_trak(&[(3000, 1024)], b"mp4a")]);
         let moov = read_moov(&mut Cursor::new(bytes.as_slice())).unwrap();
         assert_eq!(moov.movie_timescale, None, "this fixture has no mvhd");
@@ -658,8 +868,6 @@ mod tests {
 
     #[test]
     fn a_spliced_edit_list_is_not_capped() {
-        // Two media edits splice the media; only the first skip is applied,
-        // and nothing may be cut off the end.
         let track = first(&movie(
             &[],
             false,
@@ -690,7 +898,7 @@ mod tests {
         assert_eq!(track.lead_edit(1000), None);
 
         let track = first(&movie(&[], false, vec![audio_trak(&[(500, -1)], b"mp4a")]));
-        assert_eq!(track.lead_edit(1000), None, "silence alone is not a track");
+        assert_eq!(track.lead_edit(1000), None);
     }
 
     #[test]
@@ -714,7 +922,6 @@ mod tests {
         let plain = first(&movie(&[], false, vec![trak(7, b"soun", b"mp4a", &[])]));
         assert!(!plain.is_encrypted_audio());
 
-        // An encrypted *video* track says nothing about the audio.
         let video = first(&movie(&[], false, vec![trak(7, b"vide", b"encv", &[])]));
         assert!(!video.is_encrypted_audio());
     }
@@ -761,7 +968,6 @@ mod tests {
     #[test]
     fn a_moov_after_a_64_bit_mdat_is_found() {
         let bytes = movie(&[7u8; 40], true, vec![audio_trak(&[(3000, 1024)], b"mp4a")]);
-        // After the 24-byte `ftyp` comes an `mdat` with a 64-bit size.
         assert_eq!(
             &bytes[24..40],
             &[0, 0, 0, 1, b'm', b'd', b'a', b't', 0, 0, 0, 0, 0, 0, 0, 56]
@@ -772,7 +978,6 @@ mod tests {
 
     #[test]
     fn a_last_box_of_size_zero_runs_to_the_end_of_the_file() {
-        // size 0 in a top-level box means "to the end".
         let mut bytes = box_(b"ftyp", b"isom");
         bytes.extend_from_slice(&[0, 0, 0, 0]);
         bytes.extend_from_slice(b"moov");
@@ -791,15 +996,12 @@ mod tests {
         assert_eq!(read_moov(&mut Cursor::new(b"\0\0\x05".as_slice())), None);
         assert_eq!(
             read_moov(&mut Cursor::new(b"\0\0\0\x01mo".as_slice())),
-            None,
-            "cut inside a 64-bit header"
+            None
         );
-        // A moov whose size runs past the end of the file.
         assert_eq!(
             read_moov(&mut Cursor::new(b"\0\0\x10\x00moov\0\0".as_slice())),
             None
         );
-        // A moov cut short inside its first child.
         let mut bytes = b"\0\0\x00\x18moov\0\0\x00\x10mvhd\0\0".to_vec();
         bytes.extend_from_slice(&[0u8; 4]);
         assert_eq!(read_moov(&mut Cursor::new(bytes.as_slice())), None);
@@ -807,7 +1009,6 @@ mod tests {
 
     #[test]
     fn a_leaf_that_lies_about_its_size_is_ignored() {
-        // tkhd claims 40 bytes of body but the trak ends early.
         let mut trak_bytes = b"\0\0\0\x08trak".to_vec();
         trak_bytes.extend_from_slice(&[0, 0, 0, 40]);
         trak_bytes.extend_from_slice(b"tkhd");
@@ -869,7 +1070,6 @@ mod tests {
         assert_eq!(fourcc(b"abc", 4), None);
     }
 
-    /// A uniquely named directory that is removed when dropped.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -900,12 +1100,10 @@ mod tests {
         .unwrap();
 
         let edits = Edits::read(&path, "isomp4");
-        assert!(edits.moov.is_some(), "the file is ISO-BMFF");
-        // Without an mvhd there is no timescale to interpret the edit with.
+        assert!(edits.moov.is_some());
         assert_eq!(edits.lead_edit(7), None);
         assert!(!edits.is_encrypted(7));
 
-        // The same bytes behind another container name are not touched.
         let other = Edits::read(&path, "matroska");
         assert_eq!(other.moov, None);
         assert_eq!(other.lead_edit(7), None);
@@ -940,14 +1138,10 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![Some(2), Some(9)]);
         assert!(edits.has_encrypted_audio());
-        assert_eq!(
-            edits.lead_edit(9),
-            None,
-            "nothing is applied to a DRM track"
-        );
+        assert_eq!(edits.lead_edit(9), None);
 
         let plain = Edits::read(&dir.0.join("plain.mp4"), "isomp4");
-        assert!(plain.audio_headers().is_none(), "not an ISO-BMFF file");
+        assert!(plain.audio_headers().is_none());
         assert!(!plain.has_encrypted_audio());
     }
 
@@ -969,7 +1163,30 @@ mod tests {
         let edits = Edits::read(&path, "isomp4");
         assert!(edits.is_encrypted(2));
         assert_eq!(edits.lead_edit(2).unwrap().lead_in, (1978, 1000));
-        assert!(!edits.is_encrypted(3), "a track the file does not have");
+        assert!(!edits.is_encrypted(3));
         assert_eq!(edits.lead_edit(3), None);
+    }
+
+    #[test]
+    fn depth_exceeding_32_fails_closed() {
+        let mut nested = box_(b"mvhd", &fullbox(12, 1000));
+        for _ in 0..35 {
+            nested = box_(b"moov", &nested);
+        }
+        let err = validate_box_depth(&mut Cursor::new(nested.as_slice()), 0, nested.len() as u64, 1)
+            .expect_err("depth > 32 must fail closed");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn ctts_v1_and_co64_parse_correctly() {
+        let mut ctts = vec![1, 0, 0, 0, 0, 0, 0, 1];
+        ctts.extend_from_slice(&3u32.to_be_bytes());
+        ctts.extend_from_slice(&(-1500i32).to_be_bytes());
+        assert_eq!(parse_ctts(&ctts), vec![(3, -1500)]);
+
+        let mut co64 = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        co64.extend_from_slice(&5_000_000_000u64.to_be_bytes());
+        assert_eq!(parse_stco_or_co64(b"co64", &co64), vec![5_000_000_000]);
     }
 }

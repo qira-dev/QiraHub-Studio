@@ -27,7 +27,7 @@ use symphonia::default::{get_probe, register_enabled_codecs};
 use symphonia_opus::OpusDecoder;
 
 use crate::{
-    bmff::{self, LeadEdit},
+    demux::bmff::{self, LeadEdit},
     resampler::{DUB_TARGET_RATE, Resampler, TARGET_RATE},
     timeline::{Placement, TimelinePacker, ticks_to_frames},
 };
@@ -1003,7 +1003,19 @@ fn downmix_into(interleaved: &[f32], channels: usize, mono: &mut Vec<f32>) {
 /// The next packet, or `None` at the end of the stream.
 fn next_packet(format: &mut dyn FormatReader, path: &Path) -> Result<Option<Packet>> {
     match format.next_packet() {
-        Ok(packet) => Ok(packet),
+        Ok(Some(packet)) => {
+            if packet.data.len() > crate::demux::MAX_VIDEO_PACKET_SCRATCH {
+                return Err(decode_failed(
+                    path,
+                    format!(
+                        "packet size {} bytes exceeds 64 MiB scratch cap",
+                        packet.data.len()
+                    ),
+                ));
+            }
+            Ok(Some(packet))
+        }
+        Ok(None) => Ok(None),
         // Symphonia's readers signal the end of the stream this way.
         Err(SymphoniaError::IoError(err)) if err.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
         Err(SymphoniaError::IoError(err)) => {

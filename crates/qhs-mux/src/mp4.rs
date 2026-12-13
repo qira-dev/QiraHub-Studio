@@ -1,9 +1,16 @@
-//! Pure-Rust Fast-Start (`moov` before `mdat`) ISO-BMFF (`.mp4`) muxer with automatic
-//! `stco` -> `co64` upgrade (`> 4 GiB`), `tkhd` rotation & HDR atom preservation (`plan/08`, §6).
+//! Pure-Rust Streaming Fast-Start (`moov` before `mdat`) ISO-BMFF (`.mp4`) muxer (`Batch 4B`).
+//!
+//! - **Zero RAM `mdat_payload`**: streams packets directly to `BufWriter<File>` (`4 MiB`).
+//! - **16-byte `mdat` `largesize` reservation + EOF patch** for streaming `> 4 GiB` safety.
+//! - **Automatic `stco` -> `co64` upgrade** whenever file size exceeds `4 GiB` or `force_co64`.
+//! - **`0.5–1.0s` (`750 ms`) temporal chunk interleaving** across video, audio, and subtitle tracks.
+//! - **`ctts v1` signed `i32` composition offsets** for B-frame streams, **`elst`** edit lists,
+//!   **`tkhd` rotation matrix**, **verbatim `stsd`** (`dvcC`/`dvvC`/`hvcC`/`avcC`/`av1C`/`vpcC`),
+//!   and **`tx3g`/`wvtt`** subtitle tracks.
 
 use std::{
     fs::File,
-    io::{BufWriter, Write},
+    io::{BufWriter, Seek, SeekFrom, Write},
     path::Path,
 };
 
@@ -11,13 +18,16 @@ use qhs_dub::build_esds_payload;
 
 use crate::{
     contracts::{
-        AudioCodec, MuxAudioTrack, MuxRequest, MuxSubtitleTrack, MuxVideoTrack, VideoCodec,
+        AudioCodec, MuxAudioTrack, MuxRequest, MuxSubtitleTrack, MuxVideoTrack, SubtitleCodec,
+        VideoCodec,
     },
     error::{MuxError, Result},
 };
 
 const TIMESCALE_VIDEO: u32 = 90_000;
 const TIMESCALE_SUB: u32 = 1_000;
+/// Temporal interleaving bucket size (`750 ms`, within `0.5–1.0s` target).
+const INTERLEAVE_BUCKET_NS: u64 = 750_000_000;
 
 fn box_bytes(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     let total = 8u32.saturating_add(payload.len() as u32);
@@ -36,65 +46,139 @@ fn full_box(fourcc: &[u8; 4], version: u8, flags: u32, payload: &[u8]) -> Vec<u8
     box_bytes(fourcc, &inner)
 }
 
-/// Writes a Fast-Start (`moov` before `mdat`) `.mp4` file, automatically upgrading
-/// `stco` -> `co64` when total file size exceeds `4 GiB` (or `req.force_co64` is `true`).
+#[derive(Clone, Copy)]
+enum StreamItemRef {
+    Video(usize),
+    Audio(usize, usize),
+    Subtitle(usize, usize),
+}
+
+struct PlannedItem {
+    bucket: u64,
+    pts_ns: u64,
+    track_order: usize,
+    kind: StreamItemRef,
+    size: u32,
+}
+
+fn subtitle_payload_bytes(s: &MuxSubtitleTrack, cue_idx: usize) -> Vec<u8> {
+    let c = &s.cues[cue_idx];
+    let txt = if c.lines.is_empty() {
+        c.raw_text.clone()
+    } else {
+        c.lines.join("\n")
+    };
+    let tb = txt.as_bytes();
+    if s.codec == SubtitleCodec::Wvtt {
+        // WebVTT sample box: `vttc` containing `payl`
+        let payl = box_bytes(b"payl", tb);
+        box_bytes(b"vttc", &payl)
+    } else {
+        let len_u16 = (tb.len().min(u16::MAX as usize)) as u16;
+        let mut out = Vec::with_capacity(2 + usize::from(len_u16));
+        out.extend_from_slice(&len_u16.to_be_bytes());
+        out.extend_from_slice(&tb[..usize::from(len_u16)]);
+        out
+    }
+}
+
+/// Writes a Fast-Start (`moov` before `mdat`) `.mp4` file by streaming packets directly
+/// to `BufWriter<File>` with 16-byte `mdat` `largesize` reservation + EOF patch,
+/// `750 ms` temporal chunk interleaving, and automatic `stco` -> `co64` upgrade.
 pub fn write_mp4(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
-    // 1. Collect mdat payload and relative chunk offsets per track.
-    let mut mdat_payload = Vec::new();
-    let mut video_offsets = Vec::with_capacity(req.video.packets.len());
-    let mut video_sizes = Vec::with_capacity(req.video.packets.len());
-    for p in &req.video.packets {
-        video_offsets.push(mdat_payload.len() as u64);
-        video_sizes.push(p.data.len() as u32);
-        mdat_payload.extend_from_slice(&p.data);
+    // 1. Plan 0.75s temporal chunk interleaving without copying packet payloads into RAM.
+    let mut plan: Vec<PlannedItem> = Vec::new();
+    for (i, p) in req.video.packets.iter().enumerate() {
+        plan.push(PlannedItem {
+            bucket: p.pts_ns / INTERLEAVE_BUCKET_NS,
+            pts_ns: p.pts_ns,
+            track_order: 0,
+            kind: StreamItemRef::Video(i),
+            size: p.data.len() as u32,
+        });
     }
-
-    let mut audio_offsets = Vec::with_capacity(req.audio_tracks.len());
-    let mut audio_sizes = Vec::with_capacity(req.audio_tracks.len());
-    for a in &req.audio_tracks {
-        let mut offs = Vec::with_capacity(a.packets.len());
-        let mut szs = Vec::with_capacity(a.packets.len());
-        for p in &a.packets {
-            offs.push(mdat_payload.len() as u64);
-            szs.push(p.data.len() as u32);
-            mdat_payload.extend_from_slice(&p.data);
+    for (a_idx, a) in req.audio_tracks.iter().enumerate() {
+        for (i, p) in a.packets.iter().enumerate() {
+            plan.push(PlannedItem {
+                bucket: p.pts_ns / INTERLEAVE_BUCKET_NS,
+                pts_ns: p.pts_ns,
+                track_order: 1 + a_idx,
+                kind: StreamItemRef::Audio(a_idx, i),
+                size: p.data.len() as u32,
+            });
         }
-        audio_offsets.push(offs);
-        audio_sizes.push(szs);
     }
-
-    let mut sub_offsets = Vec::with_capacity(req.subtitle_tracks.len());
-    let mut sub_sizes = Vec::with_capacity(req.subtitle_tracks.len());
-    for s in &req.subtitle_tracks {
-        let mut offs = Vec::with_capacity(s.cues.len());
-        let mut szs = Vec::with_capacity(s.cues.len());
-        for c in &s.cues {
-            let txt = if c.lines.is_empty() {
-                c.raw_text.clone()
-            } else {
-                c.lines.join("\n")
-            };
-            let tb = txt.as_bytes();
-            let len_u16 = (tb.len().min(u16::MAX as usize)) as u16;
-            offs.push(mdat_payload.len() as u64);
-            let pkt_len = 2 + usize::from(len_u16);
-            szs.push(pkt_len as u32);
-            mdat_payload.extend_from_slice(&len_u16.to_be_bytes());
-            mdat_payload.extend_from_slice(&tb[..usize::from(len_u16)]);
+    for (s_idx, s) in req.subtitle_tracks.iter().enumerate() {
+        for (i, c) in s.cues.iter().enumerate() {
+            let pts_ns = c.start_ms.saturating_mul(1_000_000);
+            let sz = subtitle_payload_bytes(s, i).len() as u32;
+            plan.push(PlannedItem {
+                bucket: pts_ns / INTERLEAVE_BUCKET_NS,
+                pts_ns,
+                track_order: 1 + req.audio_tracks.len() + s_idx,
+                kind: StreamItemRef::Subtitle(s_idx, i),
+                size: sz,
+            });
         }
-        sub_offsets.push(offs);
-        sub_sizes.push(szs);
+    }
+    plan.sort_by(|a, b| {
+        a.bucket
+            .cmp(&b.bucket)
+            .then_with(|| a.track_order.cmp(&b.track_order))
+            .then_with(|| a.pts_ns.cmp(&b.pts_ns))
+    });
+
+    // 2. Assign relative offsets and sizes per track from the interleaved plan.
+    let mut video_offsets = vec![0u64; req.video.packets.len()];
+    let mut video_sizes = vec![0u32; req.video.packets.len()];
+    let mut audio_offsets: Vec<Vec<u64>> = req
+        .audio_tracks
+        .iter()
+        .map(|a| vec![0u64; a.packets.len()])
+        .collect();
+    let mut audio_sizes: Vec<Vec<u32>> = req
+        .audio_tracks
+        .iter()
+        .map(|a| vec![0u32; a.packets.len()])
+        .collect();
+    let mut sub_offsets: Vec<Vec<u64>> = req
+        .subtitle_tracks
+        .iter()
+        .map(|s| vec![0u64; s.cues.len()])
+        .collect();
+    let mut sub_sizes: Vec<Vec<u32>> = req
+        .subtitle_tracks
+        .iter()
+        .map(|s| vec![0u32; s.cues.len()])
+        .collect();
+
+    let mut mdat_payload_len = 0u64;
+    for item in &plan {
+        match item.kind {
+            StreamItemRef::Video(i) => {
+                video_offsets[i] = mdat_payload_len;
+                video_sizes[i] = item.size;
+            }
+            StreamItemRef::Audio(a_idx, i) => {
+                audio_offsets[a_idx][i] = mdat_payload_len;
+                audio_sizes[a_idx][i] = item.size;
+            }
+            StreamItemRef::Subtitle(s_idx, i) => {
+                sub_offsets[s_idx][i] = mdat_payload_len;
+                sub_sizes[s_idx][i] = item.size;
+            }
+        }
+        mdat_payload_len += u64::from(item.size);
     }
 
-    // 2. Build ftyp
+    // 3. Build ftyp
     let mut ftyp_payload = Vec::with_capacity(20);
     ftyp_payload.extend_from_slice(b"isom");
     ftyp_payload.extend_from_slice(&0x0000_0200u32.to_be_bytes());
     ftyp_payload.extend_from_slice(b"isomiso2avc1mp41");
     let ftyp = box_bytes(b"ftyp", &ftyp_payload);
 
-    // 3. Two-pass moov build: pass 1 measures moov size with use_co64 = force_co64;
-    //    if ftyp + moov + 8 + mdat > 4 GiB, upgrade to co64 and recompute mdat_data_start.
+    // 4. Two-pass moov size measurement with 16-byte mdat largesize reservation.
     let probe_moov = build_moov(
         req,
         0,
@@ -106,7 +190,8 @@ pub fn write_mp4(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
         &sub_offsets,
         &sub_sizes,
     );
-    let est_total = ftyp.len() as u64 + probe_moov.len() as u64 + 8 + mdat_payload.len() as u64;
+    let mdat_header_size = 16u64; // Always reserve 16-byte largesize header for streaming safety
+    let est_total = ftyp.len() as u64 + probe_moov.len() as u64 + mdat_header_size + mdat_payload_len;
     let use_co64 = req.force_co64 || est_total > u64::from(u32::MAX);
 
     let dummy_moov = if use_co64 == req.force_co64 {
@@ -124,11 +209,6 @@ pub fn write_mp4(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
             &sub_sizes,
         )
     };
-    let mdat_header_size = if mdat_payload.len() as u64 + 8 > u64::from(u32::MAX) {
-        16u64
-    } else {
-        8u64
-    };
     let mdat_data_start = ftyp.len() as u64 + dummy_moov.len() as u64 + mdat_header_size;
     let final_moov = build_moov(
         req,
@@ -142,7 +222,7 @@ pub fn write_mp4(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
         &sub_sizes,
     );
 
-    // 4. Write ftyp -> moov -> mdat in single sequential stream
+    // 5. Stream ftyp -> moov -> 16-byte mdat largesize reservation -> packets -> EOF size patch.
     let file = File::create(tmp_path).map_err(|source| MuxError::Io {
         path: tmp_path.to_path_buf(),
         source,
@@ -155,17 +235,33 @@ pub fn write_mp4(tmp_path: &Path, req: &MuxRequest) -> Result<()> {
 
     w.write_all(&ftyp).map_err(io_err)?;
     w.write_all(&final_moov).map_err(io_err)?;
-    if mdat_header_size == 16 {
-        w.write_all(&1u32.to_be_bytes()).map_err(io_err)?;
-        w.write_all(b"mdat").map_err(io_err)?;
-        w.write_all(&(mdat_payload.len() as u64 + 16).to_be_bytes())
-            .map_err(io_err)?;
-    } else {
-        w.write_all(&((mdat_payload.len() as u32 + 8).to_be_bytes()))
-            .map_err(io_err)?;
-        w.write_all(b"mdat").map_err(io_err)?;
+
+    let mdat_box_start = w.stream_position().map_err(io_err)?;
+    w.write_all(&1u32.to_be_bytes()).map_err(io_err)?;
+    w.write_all(b"mdat").map_err(io_err)?;
+    w.write_all(&0u64.to_be_bytes()).map_err(io_err)?;
+
+    for item in &plan {
+        match item.kind {
+            StreamItemRef::Video(i) => {
+                w.write_all(&req.video.packets[i].data).map_err(io_err)?;
+            }
+            StreamItemRef::Audio(a_idx, i) => {
+                w.write_all(&req.audio_tracks[a_idx].packets[i].data)
+                    .map_err(io_err)?;
+            }
+            StreamItemRef::Subtitle(s_idx, i) => {
+                let bytes = subtitle_payload_bytes(&req.subtitle_tracks[s_idx], i);
+                w.write_all(&bytes).map_err(io_err)?;
+            }
+        }
     }
-    w.write_all(&mdat_payload).map_err(io_err)?;
+
+    let file_end = w.stream_position().map_err(io_err)?;
+    let actual_mdat_size = file_end - mdat_box_start;
+    w.seek(SeekFrom::Start(mdat_box_start + 8)).map_err(io_err)?;
+    w.write_all(&actual_mdat_size.to_be_bytes())
+        .map_err(io_err)?;
     w.flush().map_err(io_err)?;
     Ok(())
 }
@@ -241,18 +337,17 @@ fn build_moov(
 
 fn build_mvhd(timescale: u32, duration: u32, next_track_id: u32) -> Vec<u8> {
     let mut p = Vec::with_capacity(96);
-    p.extend_from_slice(&0u32.to_be_bytes()); // creation
-    p.extend_from_slice(&0u32.to_be_bytes()); // modification
+    p.extend_from_slice(&0u32.to_be_bytes());
+    p.extend_from_slice(&0u32.to_be_bytes());
     p.extend_from_slice(&timescale.to_be_bytes());
     p.extend_from_slice(&duration.to_be_bytes());
-    p.extend_from_slice(&0x0001_0000u32.to_be_bytes()); // rate 1.0
-    p.extend_from_slice(&0x0100u16.to_be_bytes()); // volume 1.0
-    p.extend_from_slice(&[0u8; 10]); // reserved
-    // Unity matrix
+    p.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+    p.extend_from_slice(&0x0100u16.to_be_bytes());
+    p.extend_from_slice(&[0u8; 10]);
     for v in [0x0001_0000i32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000] {
         p.extend_from_slice(&v.to_be_bytes());
     }
-    p.extend_from_slice(&[0u8; 24]); // pre_defined
+    p.extend_from_slice(&[0u8; 24]);
     p.extend_from_slice(&next_track_id.to_be_bytes());
     full_box(b"mvhd", 0, 0, &p)
 }
@@ -272,8 +367,8 @@ fn build_tkhd(
     p.extend_from_slice(&0u32.to_be_bytes());
     p.extend_from_slice(&duration.to_be_bytes());
     p.extend_from_slice(&[0u8; 8]);
-    p.extend_from_slice(&0u16.to_be_bytes()); // layer
-    p.extend_from_slice(&(if is_audio { 1u16 } else { 0u16 }).to_be_bytes()); // alternate_group
+    p.extend_from_slice(&0u16.to_be_bytes());
+    p.extend_from_slice(&(if is_audio { 1u16 } else { 0u16 }).to_be_bytes());
     p.extend_from_slice(&(if is_audio { 0x0100u16 } else { 0u16 }).to_be_bytes());
     p.extend_from_slice(&0u16.to_be_bytes());
     let matrix = rotation.unwrap_or([0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000]);
@@ -282,7 +377,7 @@ fn build_tkhd(
     }
     p.extend_from_slice(&(width << 16).to_be_bytes());
     p.extend_from_slice(&(height << 16).to_be_bytes());
-    full_box(b"tkhd", 0, 0x0000_0007, &p) // enabled | in_movie | in_preview
+    full_box(b"tkhd", 0, 0x0000_0007, &p)
 }
 
 fn build_mdhd(timescale: u32, duration: u32, lang_iso639_2: &str) -> Vec<u8> {
@@ -313,9 +408,11 @@ fn build_hdlr(handler_type: &[u8; 4], name: &str) -> Vec<u8> {
     full_box(b"hdlr", 0, 0, &p)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_stbl(
     stsd_entry: Vec<u8>,
     sample_deltas: &[u32],
+    ctts_offsets: Option<&[i32]>,
     sample_sizes: &[u32],
     chunk_offsets: &[u64],
     mdat_data_start: u64,
@@ -327,7 +424,6 @@ fn build_stbl(
     stsd_p.extend_from_slice(&stsd_entry);
     let stsd = full_box(b"stsd", 0, 0, &stsd_p);
 
-    // stts
     let mut stts_p = Vec::with_capacity(4 + sample_deltas.len() * 8);
     stts_p.extend_from_slice(&(sample_deltas.len() as u32).to_be_bytes());
     for &d in sample_deltas {
@@ -336,7 +432,6 @@ fn build_stbl(
     }
     let stts = full_box(b"stts", 0, 0, &stts_p);
 
-    // stsc (1 sample per chunk for clean random access)
     let mut stsc_p = Vec::with_capacity(16);
     stsc_p.extend_from_slice(&1u32.to_be_bytes());
     stsc_p.extend_from_slice(&1u32.to_be_bytes());
@@ -344,16 +439,14 @@ fn build_stbl(
     stsc_p.extend_from_slice(&1u32.to_be_bytes());
     let stsc = full_box(b"stsc", 0, 0, &stsc_p);
 
-    // stsz
     let mut stsz_p = Vec::with_capacity(8 + sample_sizes.len() * 4);
-    stsz_p.extend_from_slice(&0u32.to_be_bytes()); // variable sizes
+    stsz_p.extend_from_slice(&0u32.to_be_bytes());
     stsz_p.extend_from_slice(&(sample_sizes.len() as u32).to_be_bytes());
     for &sz in sample_sizes {
         stsz_p.extend_from_slice(&sz.to_be_bytes());
     }
     let stsz = full_box(b"stsz", 0, 0, &stsz_p);
 
-    // stco or co64
     let chunk_box = if use_co64 {
         let mut p = Vec::with_capacity(4 + chunk_offsets.len() * 8);
         p.extend_from_slice(&(chunk_offsets.len() as u32).to_be_bytes());
@@ -373,6 +466,17 @@ fn build_stbl(
     let mut inner = Vec::new();
     inner.extend_from_slice(&stsd);
     inner.extend_from_slice(&stts);
+    if let Some(ctts) = ctts_offsets
+        && ctts.iter().any(|&c| c != 0)
+    {
+        let mut ctts_p = Vec::with_capacity(4 + ctts.len() * 8);
+        ctts_p.extend_from_slice(&(ctts.len() as u32).to_be_bytes());
+        for &c in ctts {
+            ctts_p.extend_from_slice(&1u32.to_be_bytes());
+            ctts_p.extend_from_slice(&c.to_be_bytes());
+        }
+        inner.extend_from_slice(&full_box(b"ctts", 1, 0, &ctts_p));
+    }
     if let Some(syncs) = sync_indices_1based {
         let mut stss_p = Vec::with_capacity(4 + syncs.len() * 4);
         stss_p.extend_from_slice(&(syncs.len() as u32).to_be_bytes());
@@ -411,6 +515,17 @@ fn build_video_trak(
         .iter()
         .map(|p| ((p.duration_ns as u128 * u128::from(TIMESCALE_VIDEO)) / 1_000_000_000) as u32)
         .collect();
+
+    // Compute signed ctts v1 offsets if presentation timestamps are reordered (B-frames).
+    let mut dts_ns_acc = 0u64;
+    let mut ctts_offsets = Vec::with_capacity(v.packets.len());
+    for p in &v.packets {
+        let pts_ticks = ((p.pts_ns as u128 * u128::from(TIMESCALE_VIDEO)) / 1_000_000_000) as i64;
+        let dts_ticks = ((dts_ns_acc as u128 * u128::from(TIMESCALE_VIDEO)) / 1_000_000_000) as i64;
+        ctts_offsets.push((pts_ticks - dts_ticks) as i32);
+        dts_ns_acc = dts_ns_acc.saturating_add(p.duration_ns);
+    }
+
     let syncs: Vec<u32> = v
         .packets
         .iter()
@@ -427,11 +542,11 @@ fn build_video_trak(
     };
     let mut se = Vec::with_capacity(128 + v.codec_private.len());
     se.extend_from_slice(&[0u8; 6]);
-    se.extend_from_slice(&1u16.to_be_bytes()); // data_reference_index
+    se.extend_from_slice(&1u16.to_be_bytes());
     se.extend_from_slice(&[0u8; 16]);
     se.extend_from_slice(&(v.width as u16).to_be_bytes());
     se.extend_from_slice(&(v.height as u16).to_be_bytes());
-    se.extend_from_slice(&0x0048_0000u32.to_be_bytes()); // 72 dpi
+    se.extend_from_slice(&0x0048_0000u32.to_be_bytes());
     se.extend_from_slice(&0x0048_0000u32.to_be_bytes());
     se.extend_from_slice(&0u32.to_be_bytes());
     se.extend_from_slice(&1u16.to_be_bytes());
@@ -452,6 +567,7 @@ fn build_video_trak(
     let stbl = build_stbl(
         stsd_entry,
         &deltas,
+        Some(&ctts_offsets),
         sizes,
         offsets,
         mdat_data_start,
@@ -480,6 +596,28 @@ fn build_video_trak(
         false,
         v.rotation_matrix,
     ));
+    if v.effective_start_ns != 0 {
+        let mut elst_p = Vec::with_capacity(28);
+        if v.effective_start_ns > 0 {
+            let lead_ticks = ((v.effective_start_ns as u128 * u128::from(TIMESCALE_VIDEO))
+                / 1_000_000_000) as u32;
+            elst_p.extend_from_slice(&2u32.to_be_bytes());
+            elst_p.extend_from_slice(&lead_ticks.to_be_bytes());
+            elst_p.extend_from_slice(&(-1i32).to_be_bytes());
+            elst_p.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+            elst_p.extend_from_slice(&dur_ticks.max(1).to_be_bytes());
+            elst_p.extend_from_slice(&0i32.to_be_bytes());
+            elst_p.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        } else {
+            let skip_ticks = (((-v.effective_start_ns) as u128 * u128::from(TIMESCALE_VIDEO))
+                / 1_000_000_000) as i32;
+            elst_p.extend_from_slice(&1u32.to_be_bytes());
+            elst_p.extend_from_slice(&dur_ticks.max(1).to_be_bytes());
+            elst_p.extend_from_slice(&skip_ticks.to_be_bytes());
+            elst_p.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        }
+        trak_i.extend_from_slice(&box_bytes(b"edts", &full_box(b"elst", 0, 0, &elst_p)));
+    }
     trak_i.extend_from_slice(&mdia);
     box_bytes(b"trak", &trak_i)
 }
@@ -519,6 +657,7 @@ fn build_audio_trak(
     let stbl = build_stbl(
         stsd_entry,
         &deltas,
+        None,
         sizes,
         offsets,
         mdat_data_start,
@@ -542,11 +681,9 @@ fn build_audio_trak(
     let mut trak_i = Vec::new();
     let tkhd_flags: u32 = if is_default { 0x0000_0007 } else { 0x0000_0002 };
     let mut tkhd = build_tkhd(track_id, dur_ticks.max(1), 0, 0, true, None);
-    // Patch tkhd flags for non-default tracks
     tkhd[9..12].copy_from_slice(&tkhd_flags.to_be_bytes()[1..4]);
     trak_i.extend_from_slice(&tkhd);
 
-    // elst priming trim (1024 / 2112 samples)
     if a.priming_samples > 0 {
         let mut elst_p = Vec::with_capacity(16);
         elst_p.extend_from_slice(&1u32.to_be_bytes());
@@ -580,12 +717,23 @@ fn build_subtitle_trak(
         .map(|c| c.end_ms.saturating_sub(c.start_ms).max(1) as u32)
         .collect();
 
-    let mut tx3g_p = vec![0u8; 38];
-    tx3g_p[7] = 1; // data_reference_index = 1
-    let stsd_entry = box_bytes(b"tx3g", &tx3g_p);
+    let stsd_entry = if s.codec == SubtitleCodec::Wvtt {
+        let vttc_cfg = box_bytes(b"vttC", b"WEBVTT\n\n");
+        let mut wvtt_p = Vec::with_capacity(8 + vttc_cfg.len());
+        wvtt_p.extend_from_slice(&[0u8; 6]);
+        wvtt_p.extend_from_slice(&1u16.to_be_bytes());
+        wvtt_p.extend_from_slice(&vttc_cfg);
+        box_bytes(b"wvtt", &wvtt_p)
+    } else {
+        let mut tx3g_p = vec![0u8; 38];
+        tx3g_p[7] = 1;
+        box_bytes(b"tx3g", &tx3g_p)
+    };
+
     let stbl = build_stbl(
         stsd_entry,
         &deltas,
+        None,
         sizes,
         offsets,
         mdat_data_start,
@@ -610,7 +758,10 @@ fn build_subtitle_trak(
     let mdia = box_bytes(b"mdia", &mdia_i);
 
     let mut trak_i = Vec::new();
-    trak_i.extend_from_slice(&build_tkhd(track_id, dur_ms.max(1), 0, 0, false, None));
+    let mut tkhd = build_tkhd(track_id, dur_ms.max(1), 0, 0, false, None);
+    let tkhd_flags: u32 = if s.is_default { 0x0000_0007 } else { 0x0000_0002 };
+    tkhd[9..12].copy_from_slice(&tkhd_flags.to_be_bytes()[1..4]);
+    trak_i.extend_from_slice(&tkhd);
     trak_i.extend_from_slice(&mdia);
     box_bytes(b"trak", &trak_i)
 }

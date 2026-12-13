@@ -52,6 +52,11 @@ const ID_SEEK_PRE_ROLL: u32 = 0x56BB;
 const ID_NAME: u32 = 0x536E;
 const ID_LANGUAGE: u32 = 0x0022_B59C;
 const ID_LANGUAGE_BCP47: u32 = 0x0022_B59D;
+const ID_BLOCK_ADDITION_MAPPING: u32 = 0x41E4;
+const ID_BLOCK_ADD_ID_VALUE: u32 = 0x41F0;
+const ID_BLOCK_ADD_ID_NAME: u32 = 0x41A4;
+const ID_BLOCK_ADD_ID_TYPE: u32 = 0x41E7;
+const ID_BLOCK_ADD_ID_EXTRA_DATA: u32 = 0x41ED;
 
 const ID_VIDEO: u32 = 0xE0;
 const ID_PIXEL_WIDTH: u32 = 0xB0;
@@ -455,6 +460,22 @@ fn build_tracks_element(
         );
     }
     push_master(&mut vid_entry, ID_VIDEO, &v_box);
+    for (atom_name, atom_data) in &video.hdr_atoms {
+        if (atom_name == "dvcC" || atom_name == "dvvC") && !atom_data.is_empty() {
+            let mut bam = Vec::with_capacity(32 + atom_data.len());
+            push_uint(&mut bam, ID_BLOCK_ADD_ID_VALUE, 1);
+            push_str(&mut bam, ID_BLOCK_ADD_ID_NAME, "Dolby Vision RPU/EL");
+            // 'dvcC' = 0x64766343, 'dvvC' = 0x64767643
+            let mapping_type = if atom_name == "dvvC" {
+                0x6476_7643u64
+            } else {
+                0x6476_6343u64
+            };
+            push_uint(&mut bam, ID_BLOCK_ADD_ID_TYPE, mapping_type);
+            push_bytes(&mut bam, ID_BLOCK_ADD_ID_EXTRA_DATA, atom_data);
+            push_master(&mut vid_entry, ID_BLOCK_ADDITION_MAPPING, &bam);
+        }
+    }
     push_master(&mut tracks_inner, ID_TRACK_ENTRY, &vid_entry);
 
     // Tracks 2..: Audio (TrackType = 2), enforcing FlagDefault=1 on at most 1 audio track.
@@ -582,7 +603,7 @@ fn collect_interleaved_items<'a>(req: &'a MuxRequest) -> Vec<InterleavedItem<'a>
                     };
                     format!("{cue_idx},0,Default,,0,0,0,,{text}")
                 }
-                SubtitleCodec::SrtUtf8 | SubtitleCodec::Tx3g => {
+                SubtitleCodec::SrtUtf8 | SubtitleCodec::Tx3g | SubtitleCodec::Wvtt => {
                     if cue.lines.is_empty() {
                         cue.raw_text.clone()
                     } else {

@@ -19,9 +19,9 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-mod bmff;
 pub mod codecs;
 pub mod decode;
+pub mod demux;
 pub mod ffmpeg;
 pub mod resampler;
 mod timeline;

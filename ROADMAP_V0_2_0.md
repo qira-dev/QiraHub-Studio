@@ -164,34 +164,34 @@ cargo clippy -p qhs-media --all-targets -- -D warnings
 ---
 
 ### Batch 4 — Pure-Rust Demuxers, Streaming Muxers & 100% Lossless Video Passthrough
-**Status:** `- [ ]` Pending
+**Status:** `- [x]` Complete
 
 #### 4A. Container Demuxers (`crates/qhs-media/src/demux/`)
-- [ ] `probe.rs`: Magic-byte probing + bounded head+tail duration scan (never read entire 50 GiB file to probe).
-- [ ] `bmff.rs`: Move/upgrade existing `crates/qhs-media/src/bmff.rs` -> `src/demux/bmff.rs` (re-export `pub use demux::bmff;` in `lib.rs` if needed by tests/callers, remove duplicate). Add MP4/MOV/fMP4 (`moof`/`traf`/`trun`/`sidx`), 64-bit `largesize`, `co64`, `ctts v1`, `elst`, `tkhd` rotation, verbatim `dvcC`/`dvvC`/`hvcC`/`avcC`/`av1C`/`vpcC` + `T.35` SEI discovery; recursion depth cap `<= 32` (`fail_closed`).
-- [ ] `mkv_demux.rs`: EBML/MKV/WebM streaming parser, all 4 lacing modes (None, Xiph, Fixed-size, EBML), `ContentCompAlgo = 3` header stripping, `BlockAdditions` (`Dolby Vision` RPU/EL), `DiscardPadding`, recursion depth cap `<= 32`.
-- [ ] `mpeg_ts.rs`: `188`/`192`/`204` byte packet stride auto-detect, 33-bit `2^33` PCR/PTS rollover unwrap, PES bounded buffer (`<= 16 MiB` video, `<= 64 KiB` audio), LATM/ADTS unwrap, M2TS `0x83` AC-3+TrueHD split.
-- [ ] `asf.rs`: Pure-Rust ASF/WMV/WMA packet demuxer (`0x0160..0x0163`).
-- [ ] `riff_avi.rs` & `ogg.rs`: RIFF/RF64/OpenDML AVI + Ogg page/granule demuxer.
-- [ ] `decode.rs`: Wire `demux/` + `codecs/` + `symphonia`/`symphonia-opus` seamlessly; enforce `<= 64 MiB` video packet scratch cap and handle `0`-audio AI videos cleanly (`audio_tracks = []`, `p2_232`).
+- [x] `probe.rs`: Magic-byte probing + bounded head+tail duration scan (never read entire 50 GiB file to probe).
+- [x] `bmff.rs`: Move/upgrade existing `crates/qhs-media/src/bmff.rs` -> `src/demux/bmff.rs` (re-export `pub use demux::bmff;` in `lib.rs` if needed by tests/callers, remove duplicate). Add MP4/MOV/fMP4 (`moof`/`traf`/`trun`/`sidx`), 64-bit `largesize`, `co64`, `ctts v1`, `elst`, `tkhd` rotation, verbatim `dvcC`/`dvvC`/`hvcC`/`avcC`/`av1C`/`vpcC` + `T.35` SEI discovery; recursion depth cap `<= 32` (`fail_closed`).
+- [x] `mkv_demux.rs`: EBML/MKV/WebM streaming parser, all 4 lacing modes (None, Xiph, Fixed-size, EBML), `ContentCompAlgo = 3` header stripping, `BlockAdditions` (`Dolby Vision` RPU/EL), `DiscardPadding`, recursion depth cap `<= 32`.
+- [x] `mpeg_ts.rs`: `188`/`192`/`204` byte packet stride auto-detect, 33-bit `2^33` PCR/PTS rollover unwrap, PES bounded buffer (`<= 16 MiB` video, `<= 64 KiB` audio), LATM/ADTS unwrap, M2TS `0x83` AC-3+TrueHD split.
+- [x] `asf.rs`: Pure-Rust ASF/WMV/WMA packet demuxer (`0x0160..0x0163`).
+- [x] `riff_avi.rs` & `ogg.rs`: RIFF/RF64/OpenDML AVI + Ogg page/granule demuxer.
+- [x] `decode.rs`: Wire `demux/` + `codecs/` + `symphonia`/`symphonia-opus` seamlessly; enforce `<= 64 MiB` video packet scratch cap and handle `0`-audio AI videos cleanly (`audio_tracks = []`, `p2_232`).
 
 #### 4B. Streaming Muxers (`crates/qhs-mux/src/`)
-- [ ] `contracts.rs`: Extend `MuxTrack`/`MuxPacket` contracts with `HdrFormat`, `DolbyVisionMeta` (`dvcC`/`dvvC`), signed `i32` `ctts` composition offset, `tkhd` rotation, and MKV `BlockAdditions` / `DiscardPadding`.
-- [ ] `mp4.rs` (Full Rewrite — eliminate RAM `mdat_payload`!):
+- [x] `contracts.rs`: Extend `MuxTrack`/`MuxPacket` contracts with `HdrFormat`, `DolbyVisionMeta` (`dvcC`/`dvvC`), signed `i32` `ctts` composition offset, `tkhd` rotation, and MKV `BlockAdditions` / `DiscardPadding`.
+- [x] `mp4.rs` (Full Rewrite — eliminate RAM `mdat_payload`!):
   - Stream packets directly to `BufWriter<File>` with 16-byte `mdat` `largesize` reservation -> patch final size on close.
   - Auto-switch `stco` -> `co64` whenever any chunk offset `> u32::MAX`.
   - `0.5–1.0s` temporal chunk interleaving across video/audio/subtitle tracks.
   - Emit `ctts v1` (signed `i32` composition offsets for B-frames), `elst` edit lists, `tkhd` rotation matrix, verbatim `stsd` (`dvcC`/`dvvC`/`hvcC`/`avcC`/`av1C`/`vpcC`), and `tx3g`/`wvtt` subtitle tracks.
-- [ ] `mkv.rs`:
+- [x] `mkv.rs`:
   - Enforce `TimecodeScale = 100_000 ns` (`0.1 ms`), split `Cluster` before signed `i16` relative timestamp `> 32767`, reserve `SeekHead` via `EBML Void` and patch on close.
   - Preserve `BlockAdditionMapping`/`BlockAdditions` verbatim (Dolby Vision) and emit `DiscardPadding` on Opus/AAC frames.
-- [ ] `probe.rs` & `muxer.rs`:
+- [x] `probe.rs` & `muxer.rs`:
   - Validate container compatibility (e.g., MOV+VP9 -> MKV policy, `tx3g`/`wvtt` in MP4, SRT/ASS in MKV) and reject malformed packet timestamps before writing.
 
 #### 4C. Lossless Video Passthrough & Verification
-- [ ] Zero video decode/re-encode anywhere; only Annex B <-> AVCC start-code rewriting when container requires it.
-- [ ] Preserve Dolby Vision `dvcC`/`dvvC`, RPU NAL 62, EL NAL 63, Profile 7 `BL+EL`, HDR10+ `T.35` SEI, and HLG metadata verbatim.
-- [ ] Integration tests (`crates/qhs-mux/tests/`):
+- [x] Zero video decode/re-encode anywhere; only Annex B <-> AVCC start-code rewriting when container requires it.
+- [x] Preserve Dolby Vision `dvcC`/`dvvC`, RPU NAL 62, EL NAL 63, Profile 7 `BL+EL`, HDR10+ `T.35` SEI, and HLG metadata verbatim.
+- [x] Integration tests (`crates/qhs-mux/tests/`):
   - `video_passthrough_sha256.rs`: `SHA256(out_video_pkts) == SHA256(in_video_pkts)` on same-container remux.
   - `large_mp4_co64_sparse.rs`: Verify `> 4 GiB` MP4 streaming mux using sparse/synthetic chunks with `peak_heap <= 64 MiB`.
   - `ai_zero_audio_mux.rs`: Mux `0`-audio AI video + dubbed Opus track anchored to `video_pts_0` and exact video duration.

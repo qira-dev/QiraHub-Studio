@@ -42,3 +42,38 @@ path = "fuzz_targets/fuzz_wma.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fuzz_bmff"
+path = "fuzz_targets/fuzz_bmff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_mkv_demux"
+path = "fuzz_targets/fuzz_mkv_demux.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_mpeg_ts"
+path = "fuzz_targets/fuzz_mpeg_ts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_asf"
+path = "fuzz_targets/fuzz_asf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ogg"
+path = "fuzz_targets/fuzz_ogg.rs"
+test = false
+doc = false
+bench = false

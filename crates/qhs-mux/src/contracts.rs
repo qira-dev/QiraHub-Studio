@@ -90,6 +90,8 @@ pub enum SubtitleCodec {
     Ass,
     /// `tx3g` (MP4 timed text).
     Tx3g,
+    /// `wvtt` (MP4 WebVTT timed text).
+    Wvtt,
 }
 
 impl SubtitleCodec {
@@ -99,9 +101,45 @@ impl SubtitleCodec {
         match self {
             Self::SrtUtf8 => "S_TEXT/UTF8",
             Self::Ass => "S_TEXT/ASS",
-            Self::Tx3g => "S_TEXT/UTF8",
+            Self::Tx3g | Self::Wvtt => "S_TEXT/UTF8",
         }
     }
+}
+
+/// Video HDR transfer / dynamic metadata format for lossless passthrough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HdrFormat {
+    /// Standard Dynamic Range.
+    Sdr,
+    /// HDR10 (PQ + static `mdcv`/`clli`).
+    Hdr10,
+    /// HDR10+ (PQ + ITU-T T.35 dynamic metadata).
+    Hdr10Plus,
+    /// Hybrid Log-Gamma (`ARIB STD-B67`, transfer=18).
+    Hlg,
+    /// Dolby Vision (`dvcC`/`dvvC` + RPU/EL).
+    DolbyVision,
+}
+
+/// Parsed Dolby Vision `dvcC`/`dvvC` configuration box metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DolbyVisionMeta {
+    /// Major version (typically `1`).
+    pub dv_version_major: u8,
+    /// Minor version (typically `0`).
+    pub dv_version_minor: u8,
+    /// Dolby Vision profile (e.g. `5`, `7`, `8`).
+    pub dv_profile: u8,
+    /// Dolby Vision level.
+    pub dv_level: u8,
+    /// RPU present flag.
+    pub rpu_present_flag: bool,
+    /// Enhancement layer present flag (`Profile 7 BL+EL`).
+    pub el_present_flag: bool,
+    /// Base layer present flag.
+    pub bl_present_flag: bool,
+    /// Verbatim raw `dvcC`/`dvvC` bytes.
+    pub raw_config: Vec<u8>,
 }
 
 /// One encoded media packet on the canonical nanosecond timeline (`Track-0` post-`elst` anchored).
@@ -142,6 +180,61 @@ pub struct MuxVideoTrack {
     pub hdr_atoms: Vec<(String, Vec<u8>)>,
     /// Video packets in chronological order.
     pub packets: Vec<MuxPacket>,
+}
+
+impl MuxVideoTrack {
+    /// Detects the [`HdrFormat`] from preserved `hdr_atoms`.
+    #[must_use]
+    pub fn hdr_format(&self) -> HdrFormat {
+        if self
+            .hdr_atoms
+            .iter()
+            .any(|(name, _)| name == "dvcC" || name == "dvvC")
+        {
+            return HdrFormat::DolbyVision;
+        }
+        for (name, data) in &self.hdr_atoms {
+            if name == "colr"
+                && data.len() >= 10
+                && &data[0..4] == b"nclx"
+                && u16::from_be_bytes([data[6], data[7]]) == 18
+            {
+                return HdrFormat::Hlg;
+            }
+        }
+        if self
+            .hdr_atoms
+            .iter()
+            .any(|(name, _)| name == "mdcv" || name == "clli")
+        {
+            return HdrFormat::Hdr10;
+        }
+        HdrFormat::Sdr
+    }
+
+    /// Parses [`DolbyVisionMeta`] from verbatim `dvcC`/`dvvC` atom if present.
+    #[must_use]
+    pub fn dolby_vision_meta(&self) -> Option<DolbyVisionMeta> {
+        let (_, raw) = self
+            .hdr_atoms
+            .iter()
+            .find(|(name, _)| name == "dvcC" || name == "dvvC")?;
+        if raw.len() < 4 {
+            return None;
+        }
+        let b2 = raw[2];
+        let b3 = raw[3];
+        Some(DolbyVisionMeta {
+            dv_version_major: raw[0],
+            dv_version_minor: raw[1],
+            dv_profile: (b2 >> 1) & 0x7F,
+            dv_level: ((b2 & 0x01) << 5) | ((b3 >> 3) & 0x1F),
+            rpu_present_flag: (b3 & 0x04) != 0,
+            el_present_flag: (b3 & 0x02) != 0,
+            bl_present_flag: (b3 & 0x01) != 0,
+            raw_config: raw.clone(),
+        })
+    }
 }
 
 /// Audio track descriptor (Original or AI Dubbed).
