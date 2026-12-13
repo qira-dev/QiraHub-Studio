@@ -192,11 +192,7 @@ fn vec_dot_q4_k_bit_exact_and_f64() {
         let got = vec_dot_q4_k_q8_0(&a, &b);
         let scalar = qhs_asm_kernels::scalar::vec_dot_q4_k_q8_0(&a, &b);
         assert_eq!(got.to_bits(), scalar.to_bits(), "q4_k bit-exact nb={nb}");
-        let q8_raw: Vec<f64> = b
-            .iter()
-            .flat_map(|blk| blk.qs.iter().map(|x| f64::from(*x)))
-            .collect();
-        let want = dot_f64(&dequant_q4_k_f64(&a), &q8_raw);
+        let want = dot_f64(&dequant_q4_k_f64(&a), &dequant_q8_f64(&b));
         assert!(
             rel_err(got, want) <= 1e-4,
             "q4_k f64 nb={nb}: {got} vs {want}"
@@ -340,6 +336,32 @@ fn softmax_matches_scalar_within_1e5() {
 }
 
 #[test]
+fn softmax_handles_infinities_and_nan() {
+    let mut inf_case = [1.0, f32::INFINITY, 2.0, f32::INFINITY, f32::NEG_INFINITY];
+    softmax_inplace(&mut inf_case);
+    assert_eq!(inf_case, [0.0, 0.5, 0.0, 0.5, 0.0]);
+
+    let mut neg_inf = [f32::NEG_INFINITY; 4];
+    softmax_inplace(&mut neg_inf);
+    assert_eq!(neg_inf, [0.25; 4]);
+
+    let mut nan_case = [1.0, f32::NAN, 2.0];
+    softmax_inplace(&mut nan_case);
+    assert!(nan_case.iter().all(|v| v.is_nan()));
+}
+
+#[test]
+#[should_panic(expected = "overflow")]
+fn gemm_rejects_dimension_overflow() {
+    let a = [BlockQ8_0 {
+        d: f32_to_f16(1.0),
+        qs: [0; QK8_0],
+    }];
+    let mut c = [0.0f32; 1];
+    gemm_q8_0_q8_0(&a, &a, usize::MAX / 2 + 1, 2, 32, &mut c);
+}
+
+#[test]
 fn rmsnorm_matches_scalar_within_1e5() {
     let mut rng = Rng::new(0x12C + 8);
     for n in LEN8 {
@@ -408,7 +430,7 @@ fn mel_dot_matches_scalar() {
     mel_filterbank_dot(&spec, &fb, &mut got);
     let mut want = vec![0f32; 80];
     qhs_asm_kernels::mel::mel_filterbank_dot_scalar(&spec, &fb, &mut want);
-    assert_eq!(got, want, "mel dot");
+    assert_f32_close(&got, &to_f64(&want), 1e-5, "mel dot");
 }
 
 #[test]

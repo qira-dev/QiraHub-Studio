@@ -12,9 +12,9 @@ pub const N_BINS: usize = FFT_N / 2 + 1;
 
 /// Precomputed bit-reversal and twiddles for a 512-point DIT FFT.
 pub struct Fft512 {
-    bitrev: [u16; FFT_N],
-    tw_re: [f32; FFT_N / 2],
-    tw_im: [f32; FFT_N / 2],
+    pub(crate) bitrev: [u16; FFT_N],
+    pub(crate) tw_re: [f32; FFT_N / 2],
+    pub(crate) tw_im: [f32; FFT_N / 2],
 }
 
 impl Fft512 {
@@ -113,14 +113,16 @@ impl MelFilterbank {
     /// Builds an `n_mel`-channel filterbank over `n_fft` bins at `sample_rate`.
     #[must_use]
     pub fn htk(n_mel: usize, n_fft: usize, sample_rate: f32) -> Self {
+        assert!(n_fft >= 2, "n_fft must be at least 2");
+        assert!(sample_rate > 0.0, "sample_rate must be positive");
         let n_bins = n_fft / 2 + 1;
         let bin_hz = sample_rate / n_fft as f32;
         let mel_of = |hz: f32| 1127.0 * (1.0 + hz / 700.0).ln();
         let hz_of = |mel: f32| 700.0 * (mel / 1127.0).exp();
         let mel_max = mel_of(sample_rate / 2.0);
-        let mut pts = [0f32; 130];
         let np = n_mel + 2;
-        for (i, p) in pts.iter_mut().take(np).enumerate() {
+        let mut pts = vec![0f32; np];
+        for (i, p) in pts.iter_mut().enumerate() {
             let mel = mel_max * i as f32 / np as f32;
             *p = hz_of(mel) / bin_hz;
         }
@@ -179,10 +181,16 @@ impl MelFilterbank {
     }
 }
 
+/// Shared precomputed 512-point FFT tables.
+#[must_use]
+pub fn fft512_tables() -> &'static Fft512 {
+    static FFT: std::sync::OnceLock<Fft512> = std::sync::OnceLock::new();
+    FFT.get_or_init(Fft512::new)
+}
+
 /// Scalar 512-point FFT (see [`Fft512::fft`]).
 pub fn fft_radix2_512_scalar(input: &[f32], re: &mut [f32], im: &mut [f32]) {
-    static FFT: std::sync::OnceLock<Fft512> = std::sync::OnceLock::new();
-    FFT.get_or_init(Fft512::new).fft(input, re, im);
+    fft512_tables().fft(input, re, im);
 }
 
 /// Scalar mel projection (see [`MelFilterbank::dot`]).
@@ -247,5 +255,16 @@ mod tests {
         for v in out {
             assert!(v > 0.0, "mel channel should see some bins");
         }
+    }
+
+    #[test]
+    fn mel_filterbank_supports_more_than_128_channels() {
+        let fb = MelFilterbank::htk(160, 2048, 16_000.0);
+        assert_eq!(fb.n_mel, 160);
+        assert_eq!(fb.n_bins, 1025);
+        let spec = [1.0; 1025];
+        let mut out = [0f32; 160];
+        fb.dot(&spec, &mut out);
+        assert!(out.iter().all(|v| v.is_finite()) && out.iter().any(|&v| v > 0.0));
     }
 }

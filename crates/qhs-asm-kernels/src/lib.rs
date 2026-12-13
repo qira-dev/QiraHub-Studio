@@ -69,6 +69,15 @@ pub fn gemm_q8_0_q8_0(
     k: usize,
     c: &mut [f32],
 ) {
+    assert!(
+        k > 0 && k.is_multiple_of(QK8_0),
+        "k must be a positive multiple of QK8_0"
+    );
+    let kb = k / QK8_0;
+    let need_a = m.checked_mul(kb).expect("m * kb overflow");
+    let need_b = n.checked_mul(kb).expect("n * kb overflow");
+    let need_c = m.checked_mul(n).expect("m * n overflow");
+    assert!(a.len() >= need_a && b.len() >= need_b && c.len() >= need_c);
     // SAFETY: dispatch selects a kernel matching the host.
     unsafe { (dispatch().gemm_q8_0_q8_0)(a, b, m, n, k, c) }
 }
@@ -82,6 +91,16 @@ pub fn gemm_q4_k_q8_0(
     k: usize,
     c: &mut [f32],
 ) {
+    assert!(
+        k > 0 && k.is_multiple_of(QK4_K),
+        "k must be a positive multiple of QK4_K"
+    );
+    let kb = k / QK4_K;
+    let kb8 = k / QK8_0;
+    let need_a = m.checked_mul(kb8).expect("m * kb8 overflow");
+    let need_b = n.checked_mul(kb).expect("n * kb overflow");
+    let need_c = m.checked_mul(n).expect("m * n overflow");
+    assert!(a.len() >= need_a && b.len() >= need_b && c.len() >= need_c);
     // SAFETY: dispatch selects a kernel matching the host.
     unsafe { (dispatch().gemm_q4_k_q8_0)(a, b, m, n, k, c) }
 }
@@ -184,7 +203,7 @@ fn build_dispatch(caps: Capabilities) -> KernelDispatch {
             vec_dot_q8_0_q8_0: aarch64::vec_dot_q8_0_q8_0,
             vec_dot_q4_0_q8_0: aarch64::vec_dot_q4_0_q8_0,
             vec_dot_q4_k_q8_0: aarch64::vec_dot_q4_k_q8_0,
-            vec_dot_f32: scalar::vec_dot_f32,
+            vec_dot_f32: aarch64::vec_dot_f32,
             gemm_q8_0_q8_0: aarch64::gemm_q8_0_q8_0,
             gemm_q4_k_q8_0: aarch64::gemm_q4_k_q8_0,
             softmax_inplace: aarch64::softmax_inplace,

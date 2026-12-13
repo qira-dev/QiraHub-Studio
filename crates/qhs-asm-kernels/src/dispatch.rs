@@ -67,7 +67,7 @@ impl Capabilities {
             let avx512f = std::arch::is_x86_feature_detected!("avx512f");
             let avx512bw = std::arch::is_x86_feature_detected!("avx512bw");
             let avx512vnni = std::arch::is_x86_feature_detected!("avx512vnni");
-            let path = if avx512f && avx2 && fma {
+            let path = if avx512f && avx2 && fma && f16c {
                 SimdPath::Avx512
             } else if avx2 && fma && f16c {
                 SimdPath::Avx2Fma

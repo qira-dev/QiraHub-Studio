@@ -32,7 +32,7 @@ pub const fn f16_to_f32(bits: u16) -> f32 {
                 e += 1;
             }
             m &= 0x03FF;
-            sign | ((127 - 15 - e) << 23) | (m << 13)
+            sign | ((127 - 14 - e) << 23) | (m << 13)
         }
         0x1F => sign | 0x7F80_0000 | (man << 13),
         e => sign | ((e + 112) << 23) | (man << 13),
@@ -68,17 +68,24 @@ pub const fn f32_to_f16(value: f32) -> u16 {
         let shift = (14 - exp) as u32;
         let half_man = man >> shift;
         // Round to nearest even.
-        let round = (man >> (shift - 1)) & 1;
-        let half_man = half_man + round;
-        return sign | (half_man as u16);
+        let round_bit = (man >> (shift - 1)) & 1;
+        let sticky_mask = (1u32 << (shift - 1)) - 1;
+        let sticky = (man & sticky_mask) != 0;
+        let inc = if round_bit == 1 && (sticky || (half_man & 1) == 1) {
+            1
+        } else {
+            0
+        };
+        return sign | ((half_man + inc) as u16);
     }
 
     let half_man = man >> 13;
     let half_exp = exp as u16;
     // Round to nearest even on the dropped 13 bits.
-    let round = (man >> 12) & 1;
+    let round_bit = (man >> 12) & 1;
+    let sticky = (man & 0x0FFF) != 0;
     let mut half = sign | (half_exp << 10) | (half_man as u16);
-    if round == 1 {
+    if round_bit == 1 && (sticky || (half_man & 1) == 1) {
         half += 1;
     }
     half
@@ -291,6 +298,23 @@ mod tests {
         assert_eq!(f32_to_f16(1.0), 0x3C00);
         assert_eq!(f32_to_f16(0.0), 0x0000);
         assert_eq!(f32_to_f16(-0.0), 0x8000);
+    }
+
+    #[test]
+    fn f16_subnormals_and_rne_ties() {
+        // Smallest subnormal: 2^-24
+        assert_eq!(f16_to_f32(0x0001), 2.0f32.powi(-24));
+        // Largest subnormal: 1023 * 2^-24
+        assert_eq!(f16_to_f32(0x03FF), 1023.0 * 2.0f32.powi(-24));
+        // Round-to-nearest-even at 1.0 + 0.5 ULP (even LSB=0 stays 0x3C00)
+        let half_ulp = 2.0f32.powi(-11);
+        assert_eq!(f32_to_f16(1.0 + half_ulp), 0x3C00);
+        // 1.0 + 1.5 ULP (odd LSB=1 rounds up to 0x3C02)
+        let one_ulp = 2.0f32.powi(-10);
+        assert_eq!(f32_to_f16(1.0 + one_ulp + half_ulp), 0x3C02);
+        // Subnormal RNE tie: 0.5 * 2^-24 -> 0, 1.5 * 2^-24 -> 2 * 2^-24 (0x0002)
+        assert_eq!(f32_to_f16(0.5 * 2.0f32.powi(-24)), 0x0000);
+        assert_eq!(f32_to_f16(1.5 * 2.0f32.powi(-24)), 0x0002);
     }
 
     #[test]

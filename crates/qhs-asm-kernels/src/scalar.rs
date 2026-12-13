@@ -50,7 +50,7 @@ pub fn vec_dot_q4_0_q8_0(a: &[BlockQ4_0], b: &[BlockQ8_0]) -> f32 {
 #[must_use]
 pub fn vec_dot_q4_k_q8_0(a: &[BlockQ4_K], b: &[BlockQ8_0]) -> f32 {
     assert!(
-        b.len() >= a.len() * 8,
+        a.len().checked_mul(8).is_some_and(|req| b.len() >= req),
         "Q4_K needs 8 Q8_0 blocks per super-block"
     );
     let n = a.len();
@@ -60,6 +60,7 @@ pub fn vec_dot_q4_k_q8_0(a: &[BlockQ4_K], b: &[BlockQ8_0]) -> f32 {
         let dmin = a[i].scale_min();
         for j in 0..8 {
             let (sc, mn) = get_scale_min_k4(j, &a[i].scales);
+            let d8 = b[i * 8 + j].scale();
             let mut sumi: i32 = 0;
             let mut sumq: i32 = 0;
             for l in 0..32 {
@@ -68,7 +69,7 @@ pub fn vec_dot_q4_k_q8_0(a: &[BlockQ4_K], b: &[BlockQ8_0]) -> f32 {
                 sumi += nib * q8;
                 sumq += q8;
             }
-            acc += d * sc as f32 * sumi as f32 - dmin * mn as f32 * sumq as f32;
+            acc += d8 * (d * sc as f32 * sumi as f32 - dmin * mn as f32 * sumq as f32);
         }
     }
     acc
@@ -83,8 +84,15 @@ pub fn gemm_q8_0_q8_0(
     k: usize,
     c: &mut [f32],
 ) {
+    assert!(
+        k > 0 && k.is_multiple_of(QK8_0),
+        "k must be a positive multiple of QK8_0"
+    );
     let kb = k / QK8_0;
-    assert!(a.len() >= m * kb && b.len() >= n * kb && c.len() >= m * n);
+    let need_a = m.checked_mul(kb).expect("m * kb overflow");
+    let need_b = n.checked_mul(kb).expect("n * kb overflow");
+    let need_c = m.checked_mul(n).expect("m * n overflow");
+    assert!(a.len() >= need_a && b.len() >= need_b && c.len() >= need_c);
     for i in 0..m {
         for j in 0..n {
             c[i * n + j] = vec_dot_q8_0_q8_0(&a[i * kb..(i + 1) * kb], &b[j * kb..(j + 1) * kb]);
@@ -101,9 +109,16 @@ pub fn gemm_q4_k_q8_0(
     k: usize,
     c: &mut [f32],
 ) {
+    assert!(
+        k > 0 && k.is_multiple_of(QK4_K),
+        "k must be a positive multiple of QK4_K"
+    );
     let kb = k / QK4_K;
     let kb8 = k / QK8_0;
-    assert!(a.len() >= m * kb8 && b.len() >= n * kb && c.len() >= m * n);
+    let need_a = m.checked_mul(kb8).expect("m * kb8 overflow");
+    let need_b = n.checked_mul(kb).expect("n * kb overflow");
+    let need_c = m.checked_mul(n).expect("m * n overflow");
+    assert!(a.len() >= need_a && b.len() >= need_b && c.len() >= need_c);
     for i in 0..m {
         for j in 0..n {
             c[i * n + j] = vec_dot_q4_k_q8_0(&b[j * kb..(j + 1) * kb], &a[i * kb8..(i + 1) * kb8]);
@@ -116,15 +131,21 @@ pub fn softmax_inplace(x: &mut [f32]) {
     if x.is_empty() {
         return;
     }
+    if x.iter().any(|v| v.is_nan()) {
+        x.fill(f32::NAN);
+        return;
+    }
     let max = x.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    if max == f32::NEG_INFINITY || max.is_nan() {
-        // Leave NaNs; map all -inf to 1/n (or 0 if overflowed).
-        let fill = if max.is_nan() {
-            f32::NAN
-        } else {
-            1.0 / x.len() as f32
-        };
-        x.fill(fill);
+    if max == f32::NEG_INFINITY {
+        x.fill(1.0 / x.len() as f32);
+        return;
+    }
+    if max == f32::INFINITY {
+        let n_inf = x.iter().filter(|&&v| v == f32::INFINITY).count();
+        let p = 1.0 / n_inf as f32;
+        for v in x.iter_mut() {
+            *v = if *v == f32::INFINITY { p } else { 0.0 };
+        }
         return;
     }
     let mut sum = 0.0f64;
@@ -141,6 +162,7 @@ pub fn softmax_inplace(x: &mut [f32]) {
 
 /// RMSNorm: `y = x / sqrt(mean(x^2) + eps) * g`, in place.
 pub fn rmsnorm_f32(x: &mut [f32], weight: &[f32], eps: f32) {
+    assert!(weight.len() >= x.len(), "weight length < x length");
     if x.is_empty() {
         return;
     }
@@ -156,6 +178,10 @@ pub fn rmsnorm_f32(x: &mut [f32], weight: &[f32], eps: f32) {
 
 /// LayerNorm: `y = (x - mean) / sqrt(var + eps) * g + b`, in place.
 pub fn layernorm_f32(x: &mut [f32], weight: &[f32], bias: &[f32], eps: f32) {
+    assert!(
+        weight.len() >= x.len() && bias.len() >= x.len(),
+        "weight/bias length < x length"
+    );
     if x.is_empty() {
         return;
     }
