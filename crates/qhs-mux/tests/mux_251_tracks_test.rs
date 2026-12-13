@@ -68,15 +68,20 @@ fn muxes_251_tracks_single_pass_mkv_and_passes_500ms_self_probe() {
 
     let mut audio_tracks = Vec::with_capacity(50);
     for i in 0..50 {
-        let packets: Vec<MuxPacket> = opus_pkts
-            .iter()
-            .enumerate()
-            .map(|(p_idx, op)| MuxPacket {
-                pts_ns: (p_idx as u64) * 20_000_000,
-                duration_ns: 20_000_000,
-                is_keyframe: true,
-                discard_padding_ns: op.discard_padding_ns,
-                data: op.data.clone(),
+        let packets: Vec<MuxPacket> = (0..451)
+            .map(|p_idx| {
+                let op = &opus_pkts[p_idx % opus_pkts.len()];
+                MuxPacket {
+                    pts_ns: (p_idx as u64) * 20_000_000,
+                    duration_ns: 20_000_000,
+                    is_keyframe: true,
+                    discard_padding_ns: if p_idx == 450 {
+                        op.discard_padding_ns
+                    } else {
+                        0
+                    },
+                    data: op.data.clone(),
+                }
             })
             .collect();
         audio_tracks.push(MuxAudioTrack {
@@ -254,6 +259,116 @@ fn fast_start_co64_mp4_muxes_and_passes_probe() {
 
     let re_probe = probe_container(&out_mp4).expect("re-probe mp4");
     assert!(re_probe.uses_co64);
+    assert_eq!(re_probe.default_audio_tracks, 1);
+    assert!(re_probe.unique_track_ids);
+    assert!(re_probe.monotonic_pts);
+    assert!(re_probe.valid_bcp47_tags);
+    assert!(re_probe.codec_private_ok);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn probe_catches_mkv_head_tail_drift_and_mp4_non_monotonic_stts() {
+    let tmp_dir = std::env::temp_dir().join("qhs_batch5_probe_regression");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    // 1. MKV with 500ms head/tail drift between video (1s) and audio (2s) must fail probe.
+    let pcm = vec![0.1f32; 48_000 * 2];
+    let opus_pkts = encode_opus_stereo_vbr(&pcm, AudioQualityProfile::Standard).expect("opus");
+    let opus_head = build_opus_head(2, OPUS_PRE_SKIP, 48_000).to_vec();
+    let drift_packets: Vec<MuxPacket> = (0..100)
+        .map(|p_idx| {
+            let op = &opus_pkts[p_idx % opus_pkts.len()];
+            MuxPacket {
+                pts_ns: (p_idx as u64) * 20_000_000,
+                duration_ns: 20_000_000,
+                is_keyframe: true,
+                discard_padding_ns: 0,
+                data: op.data.clone(),
+            }
+        })
+        .collect();
+    let drift_mkv = tmp_dir.join("drift.mkv");
+    let drift_req = MuxRequest {
+        input_path: PathBuf::from("/nonexistent/src_drift.mp4"),
+        output_path: drift_mkv,
+        force_mp4: false,
+        force_co64: false,
+        video: make_sample_video(1_000),
+        audio_tracks: vec![MuxAudioTrack {
+            name: "Audio".to_owned(),
+            language_bcp47: "en".to_owned(),
+            language_legacy: "eng".to_owned(),
+            is_default: true,
+            codec: AudioCodec::Opus,
+            sample_rate: 48_000,
+            channels: 2,
+            codec_delay_ns: OPUS_CODEC_DELAY_NS,
+            seek_pre_roll_ns: OPUS_SEEK_PRE_ROLL_NS,
+            priming_samples: 0,
+            codec_private: opus_head,
+            packets: drift_packets,
+        }],
+        subtitle_tracks: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let drift_err = mux_single_pass(&drift_req).expect_err("must reject >50ms sync drift");
+    assert!(
+        drift_err.to_string().contains("sync drift"),
+        "unexpected error: {drift_err}"
+    );
+
+    // 2. MP4 with patched zero-delta stts entry must fail probe_container.
+    let aac_frames = encode_aac_lc_stereo(&pcm, AudioQualityProfile::Standard).expect("aac");
+    let asc = build_aac_lc_audio_specific_config(48_000, 2).to_vec();
+    let mp4_path = tmp_dir.join("bad_stts.mp4");
+    let mp4_req = MuxRequest {
+        input_path: PathBuf::from("/nonexistent/src_stts.mp4"),
+        output_path: mp4_path.clone(),
+        force_mp4: true,
+        force_co64: false,
+        video: make_sample_video(2_000),
+        audio_tracks: vec![MuxAudioTrack {
+            name: "English".to_owned(),
+            language_bcp47: "en".to_owned(),
+            language_legacy: "eng".to_owned(),
+            is_default: true,
+            codec: AudioCodec::AacLc,
+            sample_rate: 48_000,
+            channels: 2,
+            codec_delay_ns: 0,
+            seek_pre_roll_ns: 0,
+            priming_samples: AAC_PRIMING_SAMPLES,
+            codec_private: asc,
+            packets: aac_frames
+                .iter()
+                .enumerate()
+                .map(|(idx, f)| MuxPacket {
+                    pts_ns: (idx as u64) * 21_333_333,
+                    duration_ns: 21_333_333,
+                    is_keyframe: true,
+                    discard_padding_ns: 0,
+                    data: f.data.clone(),
+                })
+                .collect(),
+        }],
+        subtitle_tracks: Vec::new(),
+        attachments: Vec::new(),
+    };
+    mux_single_pass(&mp4_req).expect("initial valid mp4");
+    let mut bytes = std::fs::read(&mp4_path).expect("read mp4");
+    if let Some(pos) = bytes.windows(4).position(|w| w == b"stts") {
+        // stts payload: version/flags(4) + count(4) + sample_count(4) + sample_delta(4)
+        let delta_off = pos + 4 + 8 + 4;
+        bytes[delta_off..delta_off + 4].copy_from_slice(&0u32.to_be_bytes());
+        std::fs::write(&mp4_path, &bytes).expect("write patched mp4");
+        let err = probe_container(&mp4_path).expect_err("must reject zero-delta stts");
+        assert!(
+            err.to_string().contains("non-monotonic PTS"),
+            "unexpected error: {err}"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

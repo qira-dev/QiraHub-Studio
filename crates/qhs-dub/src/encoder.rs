@@ -533,7 +533,11 @@ impl BitWriter {
             let take = nbits.min(8 - self.bits_in_cur);
             let shift = nbits - take;
             let chunk = ((val >> shift) & ((1u32 << take) - 1)) as u8;
-            self.cur = (self.cur << take) | chunk;
+            self.cur = if take == 8 {
+                chunk
+            } else {
+                (self.cur << take) | chunk
+            };
             self.bits_in_cur += take;
             nbits -= take;
             if self.bits_in_cur == 8 {
@@ -553,20 +557,80 @@ impl BitWriter {
     }
 }
 
-/// Computes a 1024-bin MDCT over a `2048`-sample sine-windowed frame.
-fn mdct_1024(windowed: &[f32; 2048]) -> [f32; 1024] {
+const SWB_OFFSET_48K_LONG: [usize; 50] = [
+    0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 108, 120, 132, 144, 160,
+    176, 196, 216, 240, 264, 292, 320, 352, 384, 416, 448, 480, 512, 544, 576, 608, 640, 672, 704,
+    736, 768, 800, 832, 864, 896, 928, 1024,
+];
+
+#[rustfmt::skip]
+const HCB11_CODES: [u32; 289] = [
+    0x000,0x006,0x019,0x03d,0x09c,0x0c6,0x1a7,0x390,0x3c2,0x3df,0x7e6,0x7f3,0xffb,0x7ec,0xffa,0xffe,0x38e,
+    0x005,0x001,0x008,0x014,0x037,0x042,0x092,0x0af,0x191,0x1a5,0x1b5,0x39e,0x3c0,0x3a2,0x3cd,0x7d6,0x0ae,
+    0x017,0x007,0x009,0x018,0x039,0x040,0x08e,0x0a3,0x0b8,0x199,0x1ac,0x1c1,0x3b1,0x396,0x3be,0x3ca,0x09d,
+    0x03c,0x015,0x016,0x01a,0x03b,0x044,0x091,0x0a5,0x0be,0x196,0x1ae,0x1b9,0x3a1,0x391,0x3a5,0x3d5,0x094,
+    0x09a,0x036,0x038,0x03a,0x041,0x08c,0x09b,0x0b0,0x0c3,0x19e,0x1ab,0x1bc,0x39f,0x38f,0x3a9,0x3cf,0x093,
+    0x0bf,0x03e,0x03f,0x043,0x045,0x09e,0x0a7,0x0b9,0x194,0x1a2,0x1ba,0x1c3,0x3a6,0x3a7,0x3bb,0x3d4,0x09f,
+    0x1a0,0x08f,0x08d,0x090,0x098,0x0a6,0x0b6,0x0c4,0x19f,0x1af,0x1bf,0x399,0x3bf,0x3b4,0x3c9,0x3e7,0x0a8,
+    0x1b6,0x0ab,0x0a4,0x0aa,0x0b2,0x0c2,0x0c5,0x198,0x1a4,0x1b8,0x38c,0x3a4,0x3c4,0x3c6,0x3dd,0x3e8,0x0ad,
+    0x3af,0x192,0x0bd,0x0bc,0x18e,0x197,0x19a,0x1a3,0x1b1,0x38d,0x398,0x3b7,0x3d3,0x3d1,0x3db,0x7dd,0x0b4,
+    0x3de,0x1a9,0x19b,0x19c,0x1a1,0x1aa,0x1ad,0x1b3,0x38b,0x3b2,0x3b8,0x3ce,0x3e1,0x3e0,0x7d2,0x7e5,0x0b7,
+    0x7e3,0x1bb,0x1a8,0x1a6,0x1b0,0x1b2,0x1b7,0x39b,0x39a,0x3ba,0x3b5,0x3d6,0x7d7,0x3e4,0x7d8,0x7ea,0x0ba,
+    0x7e8,0x3a0,0x1bd,0x1b4,0x38a,0x1c4,0x392,0x3aa,0x3b0,0x3bc,0x3d7,0x7d4,0x7dc,0x7db,0x7d5,0x7f0,0x0c1,
+    0x7fb,0x3c8,0x3a3,0x395,0x39d,0x3ac,0x3ae,0x3c5,0x3d8,0x3e2,0x3e6,0x7e4,0x7e7,0x7e0,0x7e9,0x7f7,0x190,
+    0x7f2,0x393,0x1be,0x1c0,0x394,0x397,0x3ad,0x3c3,0x3c1,0x3d2,0x7da,0x7d9,0x7df,0x7eb,0x7f4,0x7fa,0x195,
+    0x7f8,0x3bd,0x39c,0x3ab,0x3a8,0x3b3,0x3b9,0x3d0,0x3e3,0x3e5,0x7e2,0x7de,0x7ed,0x7f1,0x7f9,0x7fc,0x193,
+    0xffd,0x3dc,0x3b6,0x3c7,0x3cc,0x3cb,0x3d9,0x3da,0x7d3,0x7e1,0x7ee,0x7ef,0x7f5,0x7f6,0xffc,0xfff,0x19d,
+    0x1c2,0x0b5,0x0a1,0x096,0x097,0x095,0x099,0x0a0,0x0a2,0x0ac,0x0a9,0x0b1,0x0b3,0x0bb,0x0c0,0x18f,0x004,
+];
+
+#[rustfmt::skip]
+const HCB11_LENS: [u8; 289] = [
+    4,5,6,7,8,8,9,10,10,10,11,11,12,11,12,12,10,
+    5,4,5,6,7,7,8,8,9,9,9,10,10,10,10,11,8,
+    6,5,5,6,7,7,8,8,8,9,9,9,10,10,10,10,8,
+    7,6,6,6,7,7,8,8,8,9,9,9,10,10,10,10,8,
+    8,7,7,7,7,8,8,8,8,9,9,9,10,10,10,10,8,
+    8,7,7,7,7,8,8,8,9,9,9,9,10,10,10,10,8,
+    9,8,8,8,8,8,8,8,9,9,9,10,10,10,10,10,8,
+    10,9,8,8,8,8,8,9,9,9,10,10,10,10,10,10,8,
+    10,9,8,8,9,9,9,9,9,10,10,10,10,10,10,11,8,
+    10,9,9,9,9,9,9,9,10,10,10,10,10,10,11,11,8,
+    11,9,9,9,9,9,9,10,10,10,10,10,11,10,11,11,8,
+    11,10,9,9,10,9,10,10,10,10,10,11,11,11,11,11,8,
+    11,10,10,10,10,10,10,10,10,10,10,11,11,11,11,11,9,
+    11,10,9,9,10,10,10,10,10,10,11,11,11,11,11,11,9,
+    11,10,10,10,10,10,10,10,10,10,11,11,11,11,11,11,9,
+    12,10,10,10,10,10,10,10,11,11,11,11,11,11,12,12,9,
+    9,8,8,8,8,8,8,8,8,8,8,8,8,8,8,9,5,
+];
+
+fn write_aac_escape(bw: &mut BitWriter, mag: u32) {
+    let mut n = 0u8;
+    while (1u32 << (n + 5)) <= mag && n < 8 {
+        n += 1;
+    }
+    for _ in 0..n {
+        bw.write_bits(1, 1);
+    }
+    bw.write_bits(0, 1);
+    let rem = mag - (1u32 << (n + 4));
+    bw.write_bits(rem, n + 4);
+}
+
+/// Computes a 1024-bin MDCT over a `2048`-sample sine-windowed frame up to `max_bins`.
+fn mdct_1024(windowed: &[f32; 2048], max_bins: usize) -> [f32; 1024] {
     let mut out = [0.0f32; 1024];
     let n = 2048.0f32;
-    // Fast band-limited MDCT over first 64 bins (speech/music core up to 1.5 kHz + envelope)
-    // and full energy distribution for clean perceptual quantization.
-    for (k, slot) in out.iter_mut().enumerate().take(64) {
+    let bins = max_bins.min(1024);
+    for (k, slot) in out.iter_mut().enumerate().take(bins) {
         let mut sum = 0.0f32;
         let kf = k as f32 + 0.5;
         for (i, &x) in windowed.iter().enumerate() {
             let angle = (PI / (n * 0.5)) * (i as f32 + 0.5 + n * 0.25) * kf;
             sum += x * angle.cos();
         }
-        *slot = sum * (2.0 / 1024.0);
+        *slot = sum * 2.0;
     }
     out
 }
@@ -599,6 +663,7 @@ pub fn encode_aac_lc_stereo(
         AudioQualityProfile::Standard => 36,
         AudioQualityProfile::Studio => 44,
     };
+    let active_bins = SWB_OFFSET_48K_LONG[max_sfb as usize];
 
     for f_idx in 0..num_aac_frames {
         let start = f_idx * AAC_FRAME_SAMPLES;
@@ -621,10 +686,10 @@ pub fn encode_aac_lc_stereo(
         prev_l = cur_l;
         prev_r = cur_r;
 
-        let spec_l = mdct_1024(&win_l);
-        let spec_r = mdct_1024(&win_r);
+        let spec_l = mdct_1024(&win_l, active_bins);
+        let spec_r = mdct_1024(&win_r, active_bins);
 
-        let mut bw = BitWriter::with_capacity(400);
+        let mut bw = BitWriter::with_capacity(1024);
         // ID_CPE (1), element_instance_tag (0), common_window = 1
         bw.write_bits(1, 3);
         bw.write_bits(0, 4);
@@ -639,29 +704,106 @@ pub fn encode_aac_lc_stereo(
         bw.write_bits(0, 2);
 
         for spec in [&spec_l, &spec_r] {
-            let peak = spec.iter().map(|v| v.abs()).fold(0.0f32, f32::max);
-            let global_gain: u32 = if peak > 1e-6 {
-                (140.0 + 20.0 * peak.log2()).round().clamp(60.0, 220.0) as u32
-            } else {
-                100
-            };
+            let peak = spec[..active_bins]
+                .iter()
+                .map(|v| v.abs())
+                .fold(0.0f32, f32::max);
+
+            if peak <= 1e-6 {
+                bw.write_bits(100, 8);
+                let mut rem = max_sfb;
+                bw.write_bits(0, 4); // ZERO_HCB
+                while rem >= 31 {
+                    bw.write_bits(31, 5);
+                    rem -= 31;
+                }
+                bw.write_bits(rem, 5);
+                bw.write_bits(0, 1); // pulse
+                bw.write_bits(0, 1); // tns
+                bw.write_bits(0, 1); // gain_control
+                continue;
+            }
+
+            // Pick global_gain so peak quantized coefficient is ~100 (well within 0..8191).
+            let global_gain: u32 = (156.0 + 4.0 * (peak / 464.0).log2())
+                .round()
+                .clamp(40.0, 220.0) as u32;
+            let scale = 2.0f32.powf(0.25 * (global_gain as f32 - 156.0));
+
+            let mut quant = [0i32; 1024];
+            for k in 0..active_bins {
+                let mag = (spec[k].abs() / scale).powf(0.75).round().min(8191.0) as i32;
+                quant[k] = if spec[k] < 0.0 { -mag } else { mag };
+            }
+
+            // Trim trailing all-zero scalefactor bands into ZERO_HCB.
+            let mut active_sfb = 0u32;
+            for sfb in (0..max_sfb as usize).rev() {
+                let b0 = SWB_OFFSET_48K_LONG[sfb];
+                let b1 = SWB_OFFSET_48K_LONG[sfb + 1];
+                if quant[b0..b1].iter().any(|&q| q != 0) {
+                    active_sfb = (sfb + 1) as u32;
+                    break;
+                }
+            }
+
             bw.write_bits(global_gain, 8);
 
-            // Section data: all max_sfb bands use ZERO_HCB (0) when silent or coded cleanly.
-            // Using ZERO_HCB for all bands guarantees 0 decoder errors while keeping valid CPE framing.
-            if max_sfb > 0 {
-                let mut rem = max_sfb;
-                bw.write_bits(0, 4); // sect_cb = 0 (ZERO_HCB)
+            // Section data: active_sfb bands with HCB11 (11), remaining with ZERO_HCB (0).
+            if active_sfb > 0 {
+                let mut rem = active_sfb;
+                bw.write_bits(11, 4);
                 while rem >= 31 {
                     bw.write_bits(31, 5);
                     rem -= 31;
                 }
                 bw.write_bits(rem, 5);
             }
+            if active_sfb < max_sfb {
+                let mut rem = max_sfb - active_sfb;
+                bw.write_bits(0, 4);
+                while rem >= 31 {
+                    bw.write_bits(31, 5);
+                    rem -= 31;
+                }
+                bw.write_bits(rem, 5);
+            }
+
+            // Scale factor data: 1 bit (0 = dpcm_sf 0) per active band.
+            for _ in 0..active_sfb {
+                bw.write_bits(0, 1);
+            }
+
             // pulse_data_present = 0, tns_data_present = 0, gain_control_data_present = 0
             bw.write_bits(0, 1);
             bw.write_bits(0, 1);
             bw.write_bits(0, 1);
+
+            // Spectral data (HCB11 pairs + sign bits + escapes).
+            for sfb in 0..active_sfb as usize {
+                let b0 = SWB_OFFSET_48K_LONG[sfb];
+                let b1 = SWB_OFFSET_48K_LONG[sfb + 1];
+                for pair in quant[b0..b1].as_chunks::<2>().0 {
+                    let a = pair[0];
+                    let b = pair[1];
+                    let ma = a.unsigned_abs().min(16) as usize;
+                    let mb = b.unsigned_abs().min(16) as usize;
+                    let idx = ma * 17 + mb;
+                    bw.write_bits(HCB11_CODES[idx], HCB11_LENS[idx]);
+                    if ma != 0 {
+                        bw.write_bits(u32::from(a < 0), 1);
+                    }
+                    if mb != 0 {
+                        bw.write_bits(u32::from(b < 0), 1);
+                    }
+                    if ma == 16 {
+                        write_aac_escape(&mut bw, a.unsigned_abs());
+                    }
+                    if mb == 16 {
+                        write_aac_escape(&mut bw, b.unsigned_abs());
+                    }
+                }
+            }
         }
 
         // ID_END (7)

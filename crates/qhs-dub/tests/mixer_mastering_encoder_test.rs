@@ -217,6 +217,9 @@ fn opus_and_aac_encoders_and_containers_decode_cleanly_in_symphonia() {
     let mut aac_dec = codecs
         .make_audio_decoder(&aac_params, &AudioDecoderOptions::default())
         .expect("make aac decoder");
+    let mut aac_sum_sq = 0.0f64;
+    let mut aac_samples = 0usize;
+    let mut decoded_f32 = Vec::new();
     for (idx, af) in aac_frames.iter().enumerate() {
         let pkt = Packet::new(
             0,
@@ -224,8 +227,20 @@ fn opus_and_aac_encoders_and_containers_decode_cleanly_in_symphonia() {
             SymDuration::new(1024),
             af.data.clone().into_boxed_slice(),
         );
-        let _audio = aac_dec.decode(&pkt).expect("symphonia AAC decode packet");
+        let audio = aac_dec.decode(&pkt).expect("symphonia AAC decode packet");
+        decoded_f32.clear();
+        audio.copy_to_vec_interleaved::<f32>(&mut decoded_f32);
+        for &s in &decoded_f32 {
+            assert!(s.is_finite(), "decoded AAC sample must be finite");
+            aac_sum_sq += f64::from(s) * f64::from(s);
+            aac_samples += 1;
+        }
     }
+    let aac_rms = (aac_sum_sq / aac_samples.max(1) as f64).sqrt();
+    assert!(
+        aac_rms > 0.05,
+        "decoded AAC-LC must contain real audio energy, got RMS={aac_rms}"
+    );
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }

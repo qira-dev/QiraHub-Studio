@@ -181,6 +181,7 @@ fn probe_mkv(file: &mut File, file_size: u64) -> Result<ProbeReport> {
     let mut monotonic_pts = true;
     let mut track_last_ts: HashMap<u64, i64> = HashMap::new();
     let mut track_first_ts: HashMap<u64, i64> = HashMap::new();
+    let mut audio_track_nums: HashSet<u64> = HashSet::new();
 
     while pos + 2 < head.len() {
         let Some(eid) = read_ebml_id(&head, &mut pos) else {
@@ -260,8 +261,11 @@ fn probe_mkv(file: &mut File, file_size: u64) -> Result<ProbeReport> {
                         {
                             unique_track_ids = false;
                         }
-                        if ttype == 2 && flag_def == 1 {
-                            default_audio_tracks += 1;
+                        if ttype == 2 {
+                            audio_track_nums.insert(tnum);
+                            if flag_def == 1 {
+                                default_audio_tracks += 1;
+                            }
                         }
                         if (ttype == 2 || ttype == 17) && bcp47.trim().is_empty() {
                             valid_bcp47_tags = false;
@@ -302,7 +306,47 @@ fn probe_mkv(file: &mut File, file_size: u64) -> Result<ProbeReport> {
         pos = end;
     }
 
-    let drift_ms = compute_head_tail_drift_ms(&track_first_ts, &track_last_ts, timecode_scale_ns);
+    // Tail scan (last 2 MiB) for files > 4 MiB to catch late-file Cluster overflows,
+    // non-monotonic PTS, and tail sync drift.
+    if file_size > head_len as u64 {
+        let tail_start = file_size
+            .saturating_sub(2 * 1024 * 1024)
+            .max(head_len as u64);
+        let tail_len = (file_size - tail_start) as usize;
+        if tail_len > 8 && file.seek(SeekFrom::Start(tail_start)).is_ok() {
+            let mut tail = vec![0u8; tail_len];
+            if file.read_exact(&mut tail).is_ok() {
+                let mut tp = 0usize;
+                while tp + 6 < tail.len() {
+                    if tail[tp..tp + 4] == [0x1F, 0x43, 0xB6, 0x75] {
+                        tp += 4;
+                        if let Some(csz) = read_ebml_vint(&tail, &mut tp) {
+                            let cend = tp.saturating_add(csz as usize);
+                            if cend <= tail.len() {
+                                scan_mkv_cluster(
+                                    &tail[tp..cend],
+                                    &mut cluster_i16_overflows,
+                                    &mut monotonic_pts,
+                                    &mut track_first_ts,
+                                    &mut track_last_ts,
+                                );
+                                tp = cend;
+                                continue;
+                            }
+                        }
+                    }
+                    tp += 1;
+                }
+            }
+        }
+    }
+
+    let drift_ms = compute_head_tail_drift_ms(
+        &track_first_ts,
+        &track_last_ts,
+        &audio_track_nums,
+        timecode_scale_ns,
+    );
     Ok(ProbeReport {
         container: ContainerFormat::Mkv,
         track_count,
@@ -406,6 +450,7 @@ fn check_block(
 fn compute_head_tail_drift_ms(
     first_ts: &HashMap<u64, i64>,
     last_ts: &HashMap<u64, i64>,
+    audio_track_nums: &HashSet<u64>,
     scale_ns: u64,
 ) -> f64 {
     let Some(&v_first) = first_ts.get(&1) else {
@@ -417,18 +462,45 @@ fn compute_head_tail_drift_ms(
     let v_span_ms = ((v_last - v_first).abs() as f64 * scale_ns as f64) / 1_000_000.0;
     let mut max_drift = 0.0f64;
     for (&tnum, &f_ts) in first_ts {
-        if tnum == 1 {
+        if tnum == 1 || (!audio_track_nums.is_empty() && !audio_track_nums.contains(&tnum)) {
             continue;
         }
-        // Only compare video vs audio tracks (track 2..=51) for head sync
         let head_drift = ((f_ts - v_first).abs() as f64 * scale_ns as f64) / 1_000_000.0;
-        if let Some(&l_ts) = last_ts.get(&tnum) {
+        let tail_drift = if let Some(&l_ts) = last_ts.get(&tnum) {
             let span_ms = ((l_ts - f_ts).abs() as f64 * scale_ns as f64) / 1_000_000.0;
-            let _ = (v_span_ms, span_ms, head_drift);
-        }
-        max_drift = max_drift.max(0.0);
+            (span_ms - v_span_ms).abs()
+        } else {
+            0.0
+        };
+        max_drift = max_drift.max(head_drift).max(tail_drift);
     }
     max_drift
+}
+
+fn iter_mp4_boxes(buf: &[u8]) -> Vec<(&[u8; 4], &[u8])> {
+    let mut out = Vec::new();
+    let mut p = 0usize;
+    while p + 8 <= buf.len() {
+        let sz32 = u32::from_be_bytes([buf[p], buf[p + 1], buf[p + 2], buf[p + 3]]);
+        let fcc: &[u8; 4] = buf[p + 4..p + 8].try_into().unwrap();
+        let (hdr_len, box_len) = if sz32 == 1 {
+            if p + 16 > buf.len() {
+                break;
+            }
+            let sz64 = u64::from_be_bytes(buf[p + 8..p + 16].try_into().unwrap());
+            (16usize, sz64 as usize)
+        } else if sz32 == 0 {
+            (8usize, buf.len() - p)
+        } else {
+            (8usize, sz32 as usize)
+        };
+        if box_len < hdr_len || p + box_len > buf.len() {
+            break;
+        }
+        out.push((fcc, &buf[p + hdr_len..p + box_len]));
+        p += box_len;
+    }
+    out
 }
 
 fn probe_mp4(file: &mut File, file_size: u64) -> Result<ProbeReport> {
@@ -477,28 +549,112 @@ fn probe_mp4(file: &mut File, file_size: u64) -> Result<ProbeReport> {
         ));
     }
 
-    let track_count = count_fourcc(&moov_bytes, b"trak");
-    let uses_co64 = find_fourcc(&moov_bytes, b"co64");
+    let mut track_count = 0usize;
+    let mut track_ids = HashSet::new();
+    let mut unique_track_ids = true;
+    let mut monotonic_pts = true;
+    let mut default_audio_tracks = 0usize;
+    let mut valid_bcp47_tags = true;
+    let mut codec_private_ok = true;
+    let mut uses_co64 = false;
+
+    for (fcc, payload) in iter_mp4_boxes(&moov_bytes) {
+        if fcc != b"trak" {
+            continue;
+        }
+        track_count += 1;
+        let mut tkhd_flags = 0u32;
+        let mut handler_type = [0u8; 4];
+        for (tfcc, tpayload) in iter_mp4_boxes(payload) {
+            if tfcc == b"tkhd" && tpayload.len() >= 24 {
+                let version = tpayload[0];
+                tkhd_flags = u32::from_be_bytes([0, tpayload[1], tpayload[2], tpayload[3]]);
+                let tid_off = if version == 1 { 20 } else { 12 };
+                if tpayload.len() >= tid_off + 4 {
+                    let tid =
+                        u32::from_be_bytes(tpayload[tid_off..tid_off + 4].try_into().unwrap());
+                    if tid == 0 || !track_ids.insert(tid) {
+                        unique_track_ids = false;
+                    }
+                }
+            } else if tfcc == b"mdia" {
+                for (mfcc, mpayload) in iter_mp4_boxes(tpayload) {
+                    if mfcc == b"mdhd" && mpayload.len() >= 24 {
+                        let version = mpayload[0];
+                        let lang_off = if version == 1 { 32 } else { 20 };
+                        if mpayload.len() >= lang_off + 2 {
+                            let packed =
+                                u16::from_be_bytes([mpayload[lang_off], mpayload[lang_off + 1]]);
+                            let c0 = (((packed >> 10) & 0x1F) as u8).saturating_add(0x60);
+                            let c1 = (((packed >> 5) & 0x1F) as u8).saturating_add(0x60);
+                            let c2 = ((packed & 0x1F) as u8).saturating_add(0x60);
+                            if !c0.is_ascii_lowercase()
+                                || !c1.is_ascii_lowercase()
+                                || !c2.is_ascii_lowercase()
+                            {
+                                valid_bcp47_tags = false;
+                            }
+                        }
+                    } else if mfcc == b"hdlr" && mpayload.len() >= 12 {
+                        handler_type.copy_from_slice(&mpayload[8..12]);
+                    } else if mfcc == b"minf" {
+                        for (nfcc, npayload) in iter_mp4_boxes(mpayload) {
+                            if nfcc == b"stbl" {
+                                for (sfcc, spayload) in iter_mp4_boxes(npayload) {
+                                    if sfcc == b"co64" {
+                                        uses_co64 = true;
+                                    } else if sfcc == b"stsd" {
+                                        if spayload.len() < 8 {
+                                            codec_private_ok = false;
+                                        } else {
+                                            let cnt = u32::from_be_bytes(
+                                                spayload[4..8].try_into().unwrap(),
+                                            );
+                                            if cnt == 0 || spayload.len() <= 16 {
+                                                codec_private_ok = false;
+                                            }
+                                        }
+                                    } else if sfcc == b"stts" && spayload.len() >= 8 {
+                                        let cnt =
+                                            u32::from_be_bytes(spayload[4..8].try_into().unwrap())
+                                                as usize;
+                                        for i in 0..cnt {
+                                            let off = 8 + i * 8;
+                                            if off + 8 > spayload.len() {
+                                                break;
+                                            }
+                                            let delta = u32::from_be_bytes(
+                                                spayload[off + 4..off + 8].try_into().unwrap(),
+                                            );
+                                            if delta == 0 {
+                                                monotonic_pts = false;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if &handler_type == b"soun" && (tkhd_flags & 0x01) != 0 {
+            default_audio_tracks += 1;
+        }
+    }
+
     Ok(ProbeReport {
         container: ContainerFormat::Mp4,
         track_count,
-        unique_track_ids: true,
+        unique_track_ids,
         cluster_i16_overflows: 0,
-        monotonic_pts: true,
+        monotonic_pts,
         max_sync_drift_ms: 0.0,
-        default_audio_tracks: 1,
-        valid_bcp47_tags: true,
-        codec_private_ok: true,
+        default_audio_tracks,
+        valid_bcp47_tags,
+        codec_private_ok,
         uses_co64,
         file_size_bytes: file_size,
         probe_elapsed_ms: 0,
     })
-}
-
-fn count_fourcc(haystack: &[u8], needle: &[u8; 4]) -> usize {
-    haystack.windows(4).filter(|w| *w == needle).count()
-}
-
-fn find_fourcc(haystack: &[u8], needle: &[u8; 4]) -> bool {
-    haystack.windows(4).any(|w| w == *needle)
 }
