@@ -18,7 +18,34 @@
 
 use std::f64::consts::PI;
 
-use qhs_asm_kernels::vec_dot_f32;
+use qhs_asm_kernels::{
+    resample::{build_kaiser_polyphase_bank, resample_polyphase_scalar},
+    vec_dot_f32,
+};
+
+/// Resamples a contiguous `f32` block via `qhs-asm-kernels::resample`
+/// (`32`-tap for 16 kHz ASR, `64`-tap for dubbing).
+#[must_use]
+pub fn resample_kaiser_block(
+    input: &[f32],
+    src_rate: u32,
+    dst_rate: u32,
+    output: &mut [f32],
+) -> usize {
+    if src_rate == 0 || dst_rate == 0 || input.is_empty() || output.is_empty() {
+        return 0;
+    }
+    if src_rate == dst_rate {
+        let n = input.len().min(output.len());
+        output[..n].copy_from_slice(&input[..n]);
+        return n;
+    }
+    let n_taps = if dst_rate <= TARGET_RATE { 32 } else { 64 };
+    let phases = 256usize;
+    let cutoff = ((f64::from(dst_rate) / f64::from(src_rate)).min(1.0)) * 0.92;
+    let bank = build_kaiser_polyphase_bank(n_taps, phases, cutoff, KAISER_BETA);
+    resample_polyphase_scalar(input, &bank, n_taps, phases, src_rate, dst_rate, output)
+}
 
 /// Target rate of every subtitle/ASR decoded stream, in Hz.
 pub const TARGET_RATE: u32 = 16_000;

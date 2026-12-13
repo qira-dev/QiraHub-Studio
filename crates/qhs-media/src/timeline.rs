@@ -6,17 +6,78 @@
 //! silence for whatever is missing, so output sample `n` is always container
 //! time `n / rate` and every subtitle lands where it was spoken.
 
+use qhs_core::time::{RationalTime, mul_div_u128_round};
+
 /// Converts `(ticks, timescale)` to a number of frames at `rate`, rounded to
-/// the nearest frame.
+/// the nearest frame using 256-bit overflow-safe `qhs_core::time::mul_div_u128_round`.
 #[must_use]
 pub(crate) fn ticks_to_frames(ticks: u64, timescale: u32, rate: u32) -> u64 {
     if timescale == 0 || rate == 0 {
         return 0;
     }
-    let timescale = u128::from(timescale);
-    // Twice the resolution, then integer division: `x + 0.5` rounds up.
-    let scaled = u128::from(ticks) * u128::from(rate) * 2 + timescale;
-    u64::try_from(scaled / (2 * timescale)).unwrap_or(u64::MAX)
+    u64::try_from(mul_div_u128_round(
+        u128::from(ticks),
+        u128::from(rate),
+        u128::from(timescale),
+    ))
+    .unwrap_or(u64::MAX)
+}
+
+/// Exact `u128`/`i128` rational timeline tracker for VFR streams (`< 0.1 ms` drift over 10h+).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RationalTimeline {
+    /// Current timeline position in seconds as [`RationalTime`].
+    pub cursor: RationalTime,
+    /// Anchor timestamp (`video_pts_0`) for `0`-audio AI videos.
+    pub video_pts0: RationalTime,
+}
+
+impl RationalTimeline {
+    /// Creates a new rational timeline anchored at `video_pts0`.
+    #[must_use]
+    pub const fn new(video_pts0: RationalTime) -> Self {
+        Self {
+            cursor: video_pts0,
+            video_pts0,
+        }
+    }
+
+    /// Converts a `(ticks, timebase_den)` VFR timestamp to exact [`RationalTime`].
+    #[must_use]
+    pub fn from_ticks(ticks: u128, timebase_den: u128) -> RationalTime {
+        RationalTime::new(ticks, timebase_den.max(1))
+    }
+
+    /// Computes exact sample index at `sample_rate` Hz without floating-point accumulation.
+    #[must_use]
+    pub fn sample_index_at(ts: RationalTime, sample_rate: u32) -> u128 {
+        mul_div_u128_round(ts.num, u128::from(sample_rate.max(1)), ts.den)
+    }
+
+    /// Advances the VFR cursor by `duration` and returns `(gap_samples, overlap_samples)` at `sample_rate`.
+    pub fn advance_vfr(
+        &mut self,
+        pts: RationalTime,
+        duration: RationalTime,
+        sample_rate: u32,
+    ) -> (u64, u64) {
+        let cur_idx = Self::sample_index_at(self.cursor, sample_rate);
+        let pts_idx = Self::sample_index_at(pts, sample_rate);
+        let dur_samples = Self::sample_index_at(duration, sample_rate);
+        if pts_idx > cur_idx {
+            let gap = (pts_idx - cur_idx) as u64;
+            self.cursor = RationalTime::new(
+                pts_idx.saturating_add(dur_samples),
+                u128::from(sample_rate.max(1)),
+            );
+            (gap, 0)
+        } else {
+            let overlap = (cur_idx - pts_idx).min(dur_samples) as u64;
+            let next_end = cur_idx.max(pts_idx.saturating_add(dur_samples));
+            self.cursor = RationalTime::new(next_end, u128::from(sample_rate.max(1)));
+            (0, overlap)
+        }
+    }
 }
 
 /// What to do with one decoded packet.

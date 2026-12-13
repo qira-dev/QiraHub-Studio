@@ -309,7 +309,6 @@ fn golden_wer_chrf_iou_and_bidi_gates_pass() {
         profile: EngineProfile::Precision,
         force_lang: Some(en),
         audio_track: Some(0),
-        ffmpeg_fallback: false,
         resume: false,
         overwrite: true,
         output_dir: Some(dir.join("out")),

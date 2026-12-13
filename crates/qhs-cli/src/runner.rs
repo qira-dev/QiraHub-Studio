@@ -103,7 +103,6 @@ pub struct SubtitleJobConfig {
     pub overwrite: bool,
     pub resume: bool,
     pub bom: bool,
-    pub ffmpeg_fallback: bool,
     pub model_dir: Option<PathBuf>,
     pub output_dir: Option<PathBuf>,
     pub cache_dir_override: Option<PathBuf>,
@@ -247,7 +246,6 @@ where
             &audio_path,
             &ExtractOptions {
                 audio_track: cfg.audio_track,
-                ffmpeg_fallback: cfg.ffmpeg_fallback,
             },
         )
         .map_err(|e| CliError::Media(e.to_string()))?
@@ -420,7 +418,6 @@ where
             &audio_path,
             &ExtractOptions {
                 audio_track: cfg.audio_track,
-                ffmpeg_fallback: cfg.ffmpeg_fallback,
             },
         )
         .map_err(|e| CliError::Media(e.to_string()))?

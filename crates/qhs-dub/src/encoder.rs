@@ -618,19 +618,26 @@ fn write_aac_escape(bw: &mut BitWriter, mag: u32) {
     bw.write_bits(rem, n + 4);
 }
 
-/// Computes a 1024-bin MDCT over a `2048`-sample sine-windowed frame up to `max_bins`.
+/// Computes a 1024-bin MDCT over a `2048`-sample sine-windowed frame up to `max_bins`
+/// using `qhs_asm_kernels::fft::fft_c2c_split_scalar` (`N = 2048` pre/post-twiddled FFT).
 fn mdct_1024(windowed: &[f32; 2048], max_bins: usize) -> [f32; 1024] {
     let mut out = [0.0f32; 1024];
-    let n = 2048.0f32;
     let bins = max_bins.min(1024);
+    let mut re = [0.0f32; 2048];
+    let mut im = [0.0f32; 2048];
+    let base_step = PI / 2048.0;
+    for i in 0..2048 {
+        let ang = -base_step * (i as f32 + 512.5);
+        let (s, c) = ang.sin_cos();
+        re[i] = windowed[i] * c;
+        im[i] = windowed[i] * s;
+    }
+    qhs_asm_kernels::fft::fft_c2c_split_scalar(&mut re, &mut im, false);
+    let post_step = (2.0 * PI * 512.5) / 2048.0;
     for (k, slot) in out.iter_mut().enumerate().take(bins) {
-        let mut sum = 0.0f32;
-        let kf = k as f32 + 0.5;
-        for (i, &x) in windowed.iter().enumerate() {
-            let angle = (PI / (n * 0.5)) * (i as f32 + 0.5 + n * 0.25) * kf;
-            sum += x * angle.cos();
-        }
-        *slot = sum * 2.0;
+        let ang = -post_step * (k as f32);
+        let (s, c) = ang.sin_cos();
+        *slot = (re[k] * c - im[k] * s) * 2.0;
     }
     out
 }

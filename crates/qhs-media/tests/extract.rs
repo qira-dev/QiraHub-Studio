@@ -27,11 +27,8 @@ fn opts() -> ExtractOptions {
     ExtractOptions::default()
 }
 
-fn with_track(audio_track: Option<usize>, ffmpeg_fallback: bool) -> ExtractOptions {
-    ExtractOptions {
-        audio_track,
-        ffmpeg_fallback,
-    }
+fn with_track(audio_track: Option<usize>) -> ExtractOptions {
+    ExtractOptions { audio_track }
 }
 
 #[test]
@@ -49,7 +46,6 @@ fn a_48k_stereo_wav_downmixes_and_resamples_to_16k_mono() {
     );
     assert_eq!(pcm.source_rate, 48_000);
     assert_eq!(pcm.source_channels, 2);
-    assert!(!pcm.used_ffmpeg);
     assert_eq!(pcm.codec, "PCM");
     assert_eq!(pcm.audio_track, 0);
 
@@ -255,7 +251,7 @@ fn an_audio_track_index_beyond_the_file_is_rejected() {
     let err = extract_pcm(
         &src,
         &dir.path().join("out.f32"),
-        &with_track(Some(3), false),
+        &with_track(Some(3)),
     )
     .unwrap_err();
     assert_eq!(
@@ -290,7 +286,6 @@ fn mp4_aac_decodes_without_ffmpeg_in_the_engine() {
     assert_eq!(pcm.source_rate, 48_000);
     assert_eq!(pcm.source_channels, 2);
     assert_eq!(pcm.audio_track, 0);
-    assert!(!pcm.used_ffmpeg);
     let samples = read_f32(&out);
     // The edit list names the encoder's priming and the presented length, so
     // one second in is exactly one second out.
@@ -353,7 +348,6 @@ fn mp4_with_video_decodes_the_audio_and_never_the_video() {
 
     let out = dir.path().join("audio.f32");
     let pcm = extract_pcm(&src, &out, &opts()).unwrap();
-    assert!(!pcm.used_ffmpeg);
     assert_eq!(pcm.samples, 32_000, "two seconds in, two seconds out");
 }
 
@@ -397,9 +391,8 @@ fn dual_audio_mp4_selects_the_requested_track() {
     let mut tones = Vec::new();
     for index in [0usize, 1] {
         let out = dir.path().join(format!("track{index}.f32"));
-        let pcm = extract_pcm(&src, &out, &with_track(Some(index), false)).unwrap();
+        let pcm = extract_pcm(&src, &out, &with_track(Some(index))).unwrap();
         assert_eq!(pcm.audio_track, index);
-        assert!(!pcm.used_ffmpeg);
         assert_eq!(pcm.samples, 16_000);
         let samples = read_f32(&out);
         let body = &samples[2_000..samples.len() - 2_000];
@@ -425,15 +418,13 @@ fn an_audio_track_index_beyond_the_file_is_rejected_in_mp4() {
     let dir = TempDir::new("mp4-dual-oob");
     let src = dual_audio_mp4(&dir, "oob");
     let out = dir.path().join("out.f32");
-    let err = extract_pcm(&src, &out, &with_track(Some(5), false)).unwrap_err();
+    let err = extract_pcm(&src, &out, &with_track(Some(5))).unwrap_err();
     assert_eq!(
         err.to_string(),
         "audio track 5 does not exist in `".to_owned()
             + src.display().to_string().as_str()
             + "`; the file has 2 audio track(s)"
     );
-    // And it is not handed to FFmpeg either: a wrong index is not a codec problem.
-    let err = extract_pcm(&src, &out, &with_track(Some(5), true)).unwrap_err();
     assert!(
         matches!(
             err,
@@ -473,7 +464,6 @@ fn mkv_opus_webm_opus_and_ogg_vorbis_decode() {
         let out = dir.path().join(format!("{name}.f32"));
         let pcm = extract_pcm(&src, &out, &opts()).unwrap_or_else(|err| panic!("{name}: {err}"));
         assert_eq!(pcm.codec, expected, "{name}");
-        assert!(!pcm.used_ffmpeg, "{name}");
         let samples = read_f32(&out);
         // Opus pre-skip and codec delays move the boundaries by a few
         // milliseconds, never by most of a second.
@@ -514,7 +504,6 @@ fn mp3_flac_alac_and_m4a_decode() {
         let out = dir.path().join(format!("{name}.f32"));
         let pcm = extract_pcm(&src, &out, &opts()).unwrap_or_else(|err| panic!("{name}: {err}"));
         assert_eq!(pcm.codec, expected, "{name}");
-        assert!(!pcm.used_ffmpeg, "{name}");
         let samples = read_f32(&out);
         assert!(
             (pcm.samples as i64 - 16_000).abs() <= 1_600,
@@ -552,7 +541,7 @@ fn a_video_only_file_has_no_audio_track() {
     let err = extract_pcm(&src, &out, &opts()).unwrap_err();
     assert!(matches!(err, Error::NoAudioTrack { .. }), "got {err}");
     // With the fallback enabled, too: there is nothing for FFmpeg to decode.
-    let err = extract_pcm(&src, &out, &with_track(None, true)).unwrap_err();
+    let err = extract_pcm(&src, &out, &with_track(None)).unwrap_err();
     assert!(matches!(err, Error::NoAudioTrack { .. }), "got {err}");
     assert!(!out.exists(), "nothing is written on failure");
 }
@@ -571,8 +560,8 @@ fn dts_fixture(dir: &TempDir, name: &str, muxer: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn a_proprietary_codec_fails_closed_and_the_fallback_decodes_it() {
-    if !require_ffmpeg("a_proprietary_codec_fails_closed_and_the_fallback_decodes_it") {
+fn a_proprietary_codec_fails_closed_without_ffmpeg() {
+    if !require_ffmpeg("a_proprietary_codec_fails_closed_without_ffmpeg") {
         return;
     }
     let dir = TempDir::new("dts-fallback");
@@ -581,44 +570,24 @@ fn a_proprietary_codec_fails_closed_and_the_fallback_decodes_it() {
     let info = probe(&src).unwrap();
     let track = &info.audio_tracks[0];
     assert_eq!(track.codec, "DTS");
-    assert!(!track.supported, "DTS has no pure-Rust decoder");
     assert!(!track.encrypted);
 
-    // Without the flag: the clear, actionable error, and nothing is written.
     let out = dir.path().join("pure.f32");
     let err = extract_pcm(&src, &out, &opts()).unwrap_err();
     assert!(
         matches!(&err, Error::UnsupportedCodec { codec, .. } if codec == "DTS"),
         "got {err}"
     );
-    assert!(err.to_string().contains("--ffmpeg-fallback"), "{err}");
+    assert!(!err.to_string().contains("--ffmpeg-fallback"), "{err}");
     assert!(!out.exists(), "nothing is written on failure");
-
-    // With the flag: a user-installed FFmpeg produces 16 kHz mono.
-    let out = dir.path().join("fallback.f32");
-    let pcm = extract_pcm(&src, &out, &with_track(None, true)).unwrap();
-    assert!(pcm.used_ffmpeg);
-    assert_eq!(pcm.codec, "ffmpeg");
-    assert_eq!(pcm.sample_rate, 16_000);
-    assert_eq!(pcm.audio_track, 0);
-    let samples = read_f32(&out);
-    assert!(
-        (pcm.samples as i64 - 16_000).abs() <= 2_000,
-        "{} samples",
-        pcm.samples
-    );
-    let freq = rising_crossings_per_sec(&samples[3_200..samples.len() - 3_200], TARGET_RATE);
-    assert!((freq - 440.0).abs() < 15.0, "fallback tone {freq} Hz");
 }
 
 #[test]
-fn dts_disguised_as_aac_in_mp4_is_caught_and_decoded_by_the_fallback() {
-    if !require_ffmpeg("dts_disguised_as_aac_in_mp4_is_caught_and_decoded_by_the_fallback") {
+fn dts_disguised_as_aac_in_mp4_is_caught_pure_rust() {
+    if !require_ffmpeg("dts_disguised_as_aac_in_mp4_is_caught_pure_rust") {
         return;
     }
     let dir = TempDir::new("dts-mp4");
-    // FFmpeg stores DTS in MP4 under an `mp4a` entry, so the container calls
-    // it AAC. The pure-Rust AAC decoder then rejects the stream.
     let src = dts_fixture(&dir, "dts.mp4", "mp4");
     let out = dir.path().join("pure.f32");
     let err = extract_pcm(&src, &out, &opts()).unwrap_err();
@@ -629,21 +598,8 @@ fn dts_disguised_as_aac_in_mp4_is_caught_and_decoded_by_the_fallback() {
         ),
         "got {err}"
     );
-    assert!(err.to_string().contains("--ffmpeg-fallback"), "{err}");
+    assert!(!err.to_string().contains("--ffmpeg-fallback"), "{err}");
     assert!(!out.exists(), "a failed extraction publishes nothing");
-
-    let out = dir.path().join("fallback.f32");
-    let pcm = extract_pcm(&src, &out, &with_track(None, true)).unwrap();
-    assert!(pcm.used_ffmpeg);
-    let samples = read_f32(&out);
-    assert_eq!(samples.len() as u64, pcm.samples);
-    assert!(
-        pcm.samples > 14_000 && pcm.samples < 18_000,
-        "{}",
-        pcm.samples
-    );
-    let freq = rising_crossings_per_sec(&samples[3_200..samples.len() - 3_200], TARGET_RATE);
-    assert!((freq - 440.0).abs() < 15.0, "fallback tone {freq} Hz");
 }
 
 // ---------------------------------------------------------------------------
@@ -888,7 +844,7 @@ fn an_mp4_with_an_encrypted_audio_track_is_reported_as_drm() {
 
     // Even with the fallback enabled: FFmpeg has no key for it either.
     let out = dir.path().join("audio.f32");
-    let err = extract_pcm(&drm, &out, &with_track(None, true)).unwrap_err();
+    let err = extract_pcm(&drm, &out, &with_track(None)).unwrap_err();
     assert!(
         matches!(&err, Error::EncryptedMedia { path } if path == &drm),
         "got {err}"
@@ -925,7 +881,6 @@ fn a_dual_audio_mp4_with_one_encrypted_track_keeps_both_selectable() {
     let pcm = extract_pcm(&drm, &out, &opts()).unwrap();
     assert_eq!(pcm.audio_track, 0);
     assert_eq!(pcm.codec, "AAC");
-    assert!(!pcm.used_ffmpeg);
     assert_eq!(pcm.samples, 16_000);
     let samples = read_f32(&out);
     let freq = rising_crossings_per_sec(&samples[2_000..14_000], TARGET_RATE);
@@ -933,7 +888,7 @@ fn a_dual_audio_mp4_with_one_encrypted_track_keeps_both_selectable() {
 
     // The protected one is refused, and the index still counts it.
     let out = dir.path().join("drm.f32");
-    let err = extract_pcm(&drm, &out, &with_track(Some(1), true)).unwrap_err();
+    let err = extract_pcm(&drm, &out, &with_track(Some(1))).unwrap_err();
     assert!(matches!(err, Error::EncryptedMedia { .. }), "got {err}");
     assert!(!out.exists());
 }

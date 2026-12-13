@@ -379,10 +379,6 @@ impl McpServer {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let resume = args.get("resume").and_then(Value::as_bool).unwrap_or(true);
-        let ffmpeg_fallback = args
-            .get("ffmpeg_fallback")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
 
         let cfg = SubtitleJobConfig {
             video_path,
@@ -395,7 +391,6 @@ impl McpServer {
             overwrite,
             resume,
             bom: false,
-            ffmpeg_fallback,
             model_dir: self.model_dir.clone(),
             output_dir: None,
             cache_dir_override: self.cache_dir_override.clone(),
@@ -693,8 +688,7 @@ pub fn tool_schemas() -> Vec<Value> {
                     "audio_track": { "type": "integer", "minimum": 0 },
                     "dual": { "type": "boolean" },
                     "overwrite": { "type": "boolean" },
-                    "resume": { "type": "boolean" },
-                    "ffmpeg_fallback": { "type": "boolean" }
+                    "resume": { "type": "boolean" }
                 }
             }
         }),

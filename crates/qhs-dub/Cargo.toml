@@ -9,6 +9,7 @@ description = "Emotion-preserving AI dubbing engine, 3-stem separation, diarizat
 
 [dependencies]
 qhs-core.workspace = true
+qhs-asm-kernels.workspace = true
 qhs-media.workspace = true
 qhs-dsp-vad.workspace = true
 serde.workspace = true

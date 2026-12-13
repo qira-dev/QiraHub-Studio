@@ -91,11 +91,10 @@ pub enum Error {
         available: usize,
     },
 
-    /// The audio codec has no pure-Rust decoder (Dolby TrueHD, DTS-HD, ...).
+    /// The audio codec has no pure-Rust decoder.
     #[error(
-        "the {codec} audio track in `{path}` cannot be decoded in pure Rust; re-run with \
-         `--ffmpeg-fallback` to extract it with an FFmpeg binary from `PATH`, or re-encode \
-         the track to AAC, Opus, MP3, FLAC, Vorbis or PCM"
+        "the {codec} audio track in `{path}` is not supported by the pure-Rust decoder; \
+         re-encode the track to AAC, Opus, AC-3, E-AC-3, DTS, TrueHD, WMA, MP3, FLAC, Vorbis, or PCM"
     )]
     UnsupportedCodec {
         /// The media file.
@@ -117,13 +116,6 @@ pub enum Error {
         /// The media file.
         path: PathBuf,
         /// What the demuxer or decoder rejected.
-        detail: String,
-    },
-
-    /// The opt-in FFmpeg fallback was enabled but could not deliver audio.
-    #[error("the FFmpeg fallback failed: {detail}")]
-    FfmpegFallbackFailed {
-        /// Why FFmpeg could not be run or produced no audio.
         detail: String,
     },
 

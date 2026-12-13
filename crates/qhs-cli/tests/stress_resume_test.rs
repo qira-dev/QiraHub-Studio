@@ -167,7 +167,6 @@ fn run_crash_resume_parity(tag: &str, duration_secs: u32, fail_after: usize) {
         overwrite: false,
         resume: true,
         bom: false,
-        ffmpeg_fallback: false,
         model_dir: None,
         output_dir: Some(out_clean.clone()),
         cache_dir_override: Some(cache_clean.clone()),

@@ -404,7 +404,6 @@ fn two_and_a_half_hours_extract_and_plan_inside_the_gates() {
         .zip(cpu_before)
         .map(|(after, before)| after - before);
     let extract_peak_mib = peak_mib();
-    assert!(!pcm.used_ffmpeg);
     assert_eq!(pcm.codec, "AAC");
     assert_eq!(pcm.source_rate, 48_000);
     assert_eq!(pcm.source_channels, 2);

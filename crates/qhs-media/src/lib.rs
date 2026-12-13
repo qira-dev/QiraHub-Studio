@@ -22,12 +22,12 @@
 pub mod codecs;
 pub mod decode;
 pub mod demux;
-pub mod ffmpeg;
 pub mod resampler;
-mod timeline;
+pub mod timeline;
 
 pub use decode::{
     AudioTrackInfo, DecodedPcm, DualTapPcm, ExtractOptions, MediaInfo, PcmSink, extract_dual_tap,
     extract_pcm, probe,
 };
 pub use resampler::{DUB_TARGET_RATE, Resampler, TARGET_RATE};
+pub use timeline::RationalTimeline;

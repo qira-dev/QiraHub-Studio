@@ -60,6 +60,24 @@ pub struct AssStyleConfig {
     pub margin_v: u32,
 }
 
+impl AssStyleConfig {
+    /// Scales `PlayResX`/`PlayResY`, font sizes, and vertical margin proportionally to `width x height`.
+    #[must_use]
+    pub fn for_resolution(width: u32, height: u32) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let scale = f64::from(h) / 1080.0;
+        Self {
+            play_res_x: w,
+            play_res_y: h,
+            font_name: "Noto Sans".to_owned(),
+            font_size: (52.0 * scale).round().max(12.0) as u32,
+            secondary_font_size: (42.0 * scale).round().max(10.0) as u32,
+            margin_v: (54.0 * scale).round().max(10.0) as u32,
+        }
+    }
+}
+
 impl Default for AssStyleConfig {
     fn default() -> Self {
         Self {

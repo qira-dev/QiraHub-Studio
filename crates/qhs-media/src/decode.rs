@@ -35,22 +35,11 @@ use crate::{
 /// How many leading packets may be damaged before the track is given up on.
 const STARTUP_FAILURE_LIMIT: usize = 64;
 
-/// Appended to a hard decode failure, because an FFmpeg build may still be
-/// able to read what the pure-Rust decoders cannot.
-const FFMPEG_HINT: &str = "; re-run with `--ffmpeg-fallback` to decode it with an \
-                           FFmpeg binary from `PATH`";
-
-/// Options that change which audio stream is decoded and how failures are handled.
+/// Options that change which audio stream is decoded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExtractOptions {
     /// Zero-based index among the file's audio tracks. `None` selects the first.
     pub audio_track: Option<usize>,
-    /// When the audio cannot be decoded in pure Rust, shell out to a
-    /// user-installed `ffmpeg` instead of failing (`plan/00`, decision 10).
-    ///
-    /// DRM-protected audio is never handed to FFmpeg: without key material it
-    /// cannot decode it either, so the clearer error is kept.
-    pub ffmpeg_fallback: bool,
 }
 
 /// One audio stream of a probed file.
@@ -102,8 +91,6 @@ pub struct DecodedPcm {
     pub source_channels: usize,
     /// Index of the decoded track among the file's audio tracks.
     pub audio_track: usize,
-    /// Whether the samples came from the FFmpeg fallback rather than pure Rust.
-    pub used_ffmpeg: bool,
 }
 
 /// A completed Dual-Tap extraction (`16 kHz` mono + `48 kHz` stereo `f32le`).
@@ -153,34 +140,7 @@ pub fn extract_pcm(
     out_path: &Path,
     options: &ExtractOptions,
 ) -> Result<DecodedPcm> {
-    let requested = options.audio_track.unwrap_or(0);
-    match extract_pure_rust(media_path, out_path, options) {
-        Ok(pcm) => Ok(pcm),
-        Err(
-            err @ (Error::EncryptedMedia { .. }
-            | Error::NoAudioTrack { .. }
-            | Error::AudioTrackNotFound { .. }),
-        ) => Err(err),
-        Err(err) if options.ffmpeg_fallback && ffmpeg_might_help(&err) => {
-            // The user asked for the FFmpeg escape hatch; its own failure is
-            // the error that matters now. FFmpeg's `0:a:n` is the same stream
-            // as this engine's audio track `n`.
-            crate::ffmpeg::extract(media_path, out_path, requested)
-        }
-        Err(err) => Err(err),
-    }
-}
-
-/// Whether a failure is one an FFmpeg binary could plausibly recover from:
-/// a codec or container the pure-Rust stack does not know, or a stream it
-/// cannot make sense of.
-fn ffmpeg_might_help(err: &Error) -> bool {
-    matches!(
-        err,
-        Error::UnsupportedCodec { .. }
-            | Error::UnsupportedContainer { .. }
-            | Error::DecodeFailed { .. }
-    )
+    extract_pure_rust(media_path, out_path, options)
 }
 
 /// A probed file: its demuxer, the audio tracks it exposes, and its edit list.
@@ -463,7 +423,6 @@ fn extract_pure_rust(
         source_rate,
         source_channels,
         audio_track: requested,
-        used_ffmpeg: false,
     })
 }
 
@@ -803,7 +762,6 @@ fn extract_dual_tap_pure_rust(
             source_rate,
             source_channels,
             audio_track: requested,
-            used_ffmpeg: false,
         },
         stereo_48k: DecodedPcm {
             path: stereo_out_path.to_path_buf(),
@@ -813,7 +771,6 @@ fn extract_dual_tap_pure_rust(
             source_rate,
             source_channels,
             audio_track: requested,
-            used_ffmpeg: false,
         },
         track0_effective_start_ns,
         video_duration_ns,
@@ -1257,11 +1214,11 @@ fn track_duration_ms(format: &dyn FormatReader, audio: &AudioTrackInfo) -> Optio
     }
 }
 
-/// A hard decode failure, with the hint that FFmpeg may still read the file.
+/// A hard decode failure.
 fn decode_failed(path: &Path, detail: impl Into<String>) -> Error {
     Error::DecodeFailed {
         path: path.to_path_buf(),
-        detail: format!("{}{FFMPEG_HINT}", detail.into()),
+        detail: detail.into(),
     }
 }
 
@@ -1281,7 +1238,7 @@ fn probe_error(path: &Path, err: SymphoniaError) -> Error {
         },
         other => Error::DecodeFailed {
             path: path.to_path_buf(),
-            detail: format!("{other}{FFMPEG_HINT}"),
+            detail: other.to_string(),
         },
     }
 }
@@ -1321,37 +1278,9 @@ mod tests {
     }
 
     #[test]
-    fn default_options_pick_the_first_track_and_stay_pure_rust() {
+    fn default_options_pick_the_first_track() {
         let options = ExtractOptions::default();
         assert_eq!(options.audio_track, None);
-        assert!(!options.ffmpeg_fallback);
-    }
-
-    #[test]
-    fn the_ffmpeg_fallback_is_offered_for_codecs_and_streams_but_not_for_wrong_requests() {
-        let path = Path::new("/tmp/x");
-        assert!(ffmpeg_might_help(&Error::UnsupportedCodec {
-            path: path.into(),
-            codec: "DTS".into()
-        }));
-        assert!(ffmpeg_might_help(&Error::UnsupportedContainer {
-            path: path.into()
-        }));
-        assert!(ffmpeg_might_help(&Error::DecodeFailed {
-            path: path.into(),
-            detail: String::new()
-        }));
-        assert!(!ffmpeg_might_help(&Error::EncryptedMedia {
-            path: path.into()
-        }));
-        assert!(!ffmpeg_might_help(&Error::NoAudioTrack {
-            path: path.into()
-        }));
-        assert!(!ffmpeg_might_help(&Error::AudioTrackNotFound {
-            path: path.into(),
-            requested: 1,
-            available: 1
-        }));
     }
 
     #[test]
@@ -1509,12 +1438,11 @@ mod tests {
     }
 
     #[test]
-    fn a_decode_failure_points_at_the_fallback() {
+    fn a_decode_failure_reports_detail() {
         let err = decode_failed(Path::new("/tmp/x.mkv"), "unsupported feature: x");
         assert_eq!(
             err.to_string(),
-            "failed to decode `/tmp/x.mkv`: unsupported feature: x; re-run with `--ffmpeg-fallback` \
-             to decode it with an FFmpeg binary from `PATH`"
+            "failed to decode `/tmp/x.mkv`: unsupported feature: x"
         );
     }
 

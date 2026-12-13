@@ -64,7 +64,6 @@ pub enum Command {
         overwrite: bool,
         resume: bool,
         bom: bool,
-        ffmpeg_fallback: bool,
         model_dir: Option<PathBuf>,
         output_dir: Option<PathBuf>,
         quiet: bool,
@@ -305,7 +304,6 @@ fn parse_sub(args: &[String]) -> Result<Command> {
     let mut overwrite = false;
     let mut resume = true;
     let mut bom = false;
-    let mut ffmpeg_fallback = false;
     let mut model_dir = None;
     let mut output_dir = None;
     let mut quiet = false;
@@ -349,7 +347,6 @@ fn parse_sub(args: &[String]) -> Result<Command> {
             "--overwrite" => overwrite = true,
             "--no-resume" => resume = false,
             "--bom" => bom = true,
-            "--ffmpeg-fallback" => ffmpeg_fallback = true,
             "--quiet" | "-q" => quiet = true,
             "--print-caps" => return Ok(Command::PrintCaps { model_dir }),
             "-h" | "--help" => return Ok(Command::Help),
@@ -384,7 +381,6 @@ fn parse_sub(args: &[String]) -> Result<Command> {
         overwrite,
         resume,
         bom,
-        ffmpeg_fallback,
         model_dir,
         output_dir,
         quiet,
@@ -651,7 +647,6 @@ pub fn execute(cmd: Command) -> Result<i32> {
             overwrite,
             resume,
             bom,
-            ffmpeg_fallback,
             model_dir,
             output_dir,
             quiet,
@@ -667,7 +662,6 @@ pub fn execute(cmd: Command) -> Result<i32> {
                 overwrite,
                 resume,
                 bom,
-                ffmpeg_fallback,
                 model_dir,
                 output_dir,
                 cache_dir_override: None,
@@ -711,6 +705,5 @@ OPTIONS:
   --no-resume              Ignore WAL checkpoint and restart job
   --overwrite              Allow overwriting existing subtitle files
   --bom                    Prepend UTF-8 BOM to .srt output
-  --ffmpeg-fallback        Allow FFmpeg subprocess fallback for proprietary codecs
   --quiet, -q              Suppress progress output"
 }

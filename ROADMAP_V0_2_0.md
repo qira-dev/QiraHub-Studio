@@ -207,35 +207,35 @@ cargo clippy -p qhs-media -p qhs-mux --all-targets -- -D warnings
 ---
 
 ### Batch 5 — Sync, Dubbing, Subtitles, CLI, `ffmpeg.rs` Deletion & `v0.2.0` Release Gates
-**Status:** `- [ ]` Pending
+**Status:** `- [x]` Complete
 
 #### 5A. Timeline, Resampler, Dubbing & Subtitles
-- [ ] `crates/qhs-media/src/timeline.rs`: Migrate to `qhs-core::RationalTime` (`u128`/`i128`), handle VFR streams, explicit gap insertion & overlap resolution, anchor `0`-audio AI videos to `video_pts_0`.
-- [ ] `crates/qhs-media/src/resampler.rs`: Wrap/delegate existing resampler API to `qhs-asm-kernels::resample` (`32`-tap ASR / `64`-tap dubbing Kaiser polyphase).
-- [ ] `crates/qhs-dsp-vad/` + `crates/qhs-asr/`: Stream in-memory 16 kHz planar `f32` directly from `qhs-media::resampler` into VAD/ASR (**0** temporary `.wav` files on disk); 1-frame worker warm-up.
-- [ ] `crates/qhs-dub/`:
+- [x] `crates/qhs-media/src/timeline.rs`: Migrate to `qhs-core::RationalTime` (`u128`/`i128`), handle VFR streams, explicit gap insertion & overlap resolution, anchor `0`-audio AI videos to `video_pts_0`.
+- [x] `crates/qhs-media/src/resampler.rs`: Wrap/delegate existing resampler API to `qhs-asm-kernels::resample` (`32`-tap ASR / `64`-tap dubbing Kaiser polyphase).
+- [x] `crates/qhs-dsp-vad/` + `crates/qhs-asr/`: Stream in-memory 16 kHz planar `f32` directly from `qhs-media::resampler` into VAD/ASR (**0** temporary `.wav` files on disk); 1-frame worker warm-up.
+- [x] `crates/qhs-dub/`:
   - `encoder.rs`: Hook `mdct_1024` to `qhs-asm-kernels::fft`; default 96–128 kbps Opus VBR (+ AAC-LC).
   - `mastering.rs`: Hook EBU R128 K-weighting + 4x TruePeak to `qhs-asm-kernels::r128` (`-14/-16 LUFS +/- 0.5 LU`, `TruePeak <= -1.0 dBTP`).
   - `mixer.rs`, `dubber.rs`, `critic.rs`: Smooth sidechain ducking, capped `0.85x..1.25x` WSOLA + gap expansion, bypass ASR/VAD on `0`-audio AI videos when script/subs supplied.
-- [ ] `crates/qhs-subtitle/` (`cue.rs`, `render.rs`, `unicode.rs`):
+- [x] `crates/qhs-subtitle/` (`cue.rs`, `render.rs`, `unicode.rs`):
   - UAX #29 Bengali grapheme-cluster-safe line wrapping, `\u2066..\u2069` BiDi isolates, spaceless CJK/Thai segmentation, and ASS `PlayResX`/`PlayResY` scaling matched to video resolution.
 
 #### 5B. CLI, `ffmpeg.rs` Deletion & Final Security/Performance Gates
-- [ ] **Complete `ffmpeg` Removal Across Workspace:**
+- [x] **Complete `ffmpeg` Removal Across Workspace:**
   - **DELETE `crates/qhs-media/src/ffmpeg.rs`** and remove `mod ffmpeg;` from `crates/qhs-media/src/lib.rs`.
   - Remove `ffmpeg_fallback` / `used_ffmpeg` / `ffmpeg_might_help` / `--ffmpeg-fallback` / `Error::FfmpegFallbackFailed` from:
     - `crates/qhs-core/src/error.rs`
     - `crates/qhs-media/src/decode.rs`
     - `crates/qhs-cli/src/{cli.rs, runner.rs, mcp.rs, audit.rs}`
   - Update test assertions (`crates/qhs-media/tests/extract.rs`, `crates/qhs-dsp-vad/tests/long_stream.rs`, `crates/qhs-cli/tests/{phase7_gates.rs, stress_resume_test.rs}`). *(Note: `tests/common/` fixture generators using `ffmpeg` only to synthesize test media are dev-only, never engine runtime).*
-- [ ] **Heap & Drift Gates:**
+- [x] **Heap & Drift Gates:**
   - `crates/qhs-media/tests/peak_heap.rs`: Verify `<= 64 MiB` peak heap via counting allocator under 2.5h 7.1 + 50 GiB simulated 4K remux.
   - `crates/qhs-media/tests/drift_10h.rs`: Verify `< 0.1 ms` sync drift across a 10-hour VFR + multi-codec timeline.
-- [ ] **Fuzz, Bench & Supply-Chain Gates:**
+- [x] **Fuzz, Bench & Supply-Chain Gates:**
   - Run all `9` fuzz targets (`>= 1,000,000` iters/target) with `0` panics/OOM.
   - Run `bench_extract` + decoder benchmarks confirming `>= 50x` AC-3, `>= 60x` DTS Core, `>= 40x` TrueHD 7.1, `>= 80x` WMA single-core throughput.
   - Run `smg` (ShellMind Guard) security scan (`0` critical/high findings).
-- [ ] **Version Bump & 3-OS CI/Release:**
+- [x] **Version Bump & 3-OS CI/Release:**
   - Bump workspace version in `Cargo.toml` from `0.1.2` -> `0.2.0`.
   - Verify `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and `.github/workflows/{ci.yml, release.yml}` (Linux, macOS, Windows).
 

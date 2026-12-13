@@ -1,6 +1,10 @@
 //! EBU R128 integrated loudness (`-16.0 ± 1.0 LUFS`) and `4x` oversampled `5 ms` lookahead
 //! true-peak limiter (`-1.0 dBTP` strict ceiling) (`plan/08`, §5).
 
+use qhs_asm_kernels::r128::{
+    R128_STAGE1_COEFFS_48K, R128_STAGE2_COEFFS_48K, R128KWeightState8Ch, r128_kweight_8ch_scalar,
+    true_peak_4x_scalar,
+};
 use qhs_dsp_vad::{DUB_SAMPLE_RATE, flush_subnormals};
 
 /// Target integrated loudness in LUFS (`plan/08`, §5).
@@ -31,51 +35,8 @@ pub struct MasteringReport {
     pub peaks_above_ceiling: usize,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Biquad {
-    b0: f64,
-    b1: f64,
-    b2: f64,
-    a1: f64,
-    a2: f64,
-    z1: f64,
-    z2: f64,
-}
-
-impl Biquad {
-    #[inline]
-    fn process(&mut self, x: f64) -> f64 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = self.b1 * x - self.a1 * y + self.z2;
-        self.z2 = self.b2 * x - self.a2 * y;
-        y
-    }
-}
-
-/// ITU-R BS.1770-4 K-weighting Stage 1 (pre-filter shelf @ 48 kHz) & Stage 2 (RLB high-pass @ 48 kHz).
-fn k_weighting_filters_48k() -> (Biquad, Biquad) {
-    let stage1 = Biquad {
-        b0: 1.535_124_859_586_97,
-        b1: -2.691_696_189_406_38,
-        b2: 1.198_392_810_852_85,
-        a1: -1.690_659_293_182_41,
-        a2: 0.732_480_774_215_85,
-        z1: 0.0,
-        z2: 0.0,
-    };
-    let stage2 = Biquad {
-        b0: 1.0,
-        b1: -2.0,
-        b2: 1.0,
-        a1: -1.990_047_454_833_98,
-        a2: 0.990_072_250_366_21,
-        z1: 0.0,
-        z2: 0.0,
-    };
-    (stage1, stage2)
-}
-
-/// Measures EBU R128 / ITU-R BS.1770-4 gated integrated loudness in LUFS for interleaved `48 kHz` Stereo `f32`.
+/// Measures EBU R128 / ITU-R BS.1770-4 gated integrated loudness in LUFS for interleaved `48 kHz` Stereo `f32`,
+/// delegating K-weighting to `qhs_asm_kernels::r128::r128_kweight_8ch_scalar`.
 #[must_use]
 pub fn measure_integrated_lufs_stereo(stereo_48k: &[f32]) -> f32 {
     let frames = stereo_48k.len() / 2;
@@ -83,26 +44,27 @@ pub fn measure_integrated_lufs_stereo(stereo_48k: &[f32]) -> f32 {
         return -70.0;
     }
 
-    let (mut l1, mut l2) = k_weighting_filters_48k();
-    let (mut r1, mut r2) = k_weighting_filters_48k();
-
+    let mut state = R128KWeightState8Ch::default();
+    let mut batch = [[0.0f32; 8]; 256];
     let mut sq_l = Vec::with_capacity(frames);
     let mut sq_r = Vec::with_capacity(frames);
-    for frame in stereo_48k.as_chunks::<2>().0 {
-        let xl = if frame[0].is_finite() {
-            f64::from(frame[0])
-        } else {
-            0.0
-        };
-        let xr = if frame[1].is_finite() {
-            f64::from(frame[1])
-        } else {
-            0.0
-        };
-        let yl = l2.process(l1.process(xl));
-        let yr = r2.process(r1.process(xr));
-        sq_l.push(yl * yl);
-        sq_r.push(yr * yr);
+    for chunk in stereo_48k.as_chunks::<2>().0.chunks(256) {
+        for (i, frame) in chunk.iter().enumerate() {
+            batch[i][0] = if frame[0].is_finite() { frame[0] } else { 0.0 };
+            batch[i][1] = if frame[1].is_finite() { frame[1] } else { 0.0 };
+        }
+        r128_kweight_8ch_scalar(
+            &mut batch[..chunk.len()],
+            &mut state,
+            &R128_STAGE1_COEFFS_48K,
+            &R128_STAGE2_COEFFS_48K,
+        );
+        for slot in &batch[..chunk.len()] {
+            let yl = f64::from(slot[0]);
+            let yr = f64::from(slot[1]);
+            sq_l.push(yl * yl);
+            sq_r.push(yr * yr);
+        }
     }
 
     // 400 ms blocks (19,200 frames) with 75% overlap (100 ms = 4,800 frames).
@@ -193,15 +155,23 @@ fn frame_true_peak_4x(stereo_48k: &[f32], frame: usize) -> f32 {
     peak
 }
 
-/// Measures the `4x` oversampled true peak of an interleaved stereo stream in `dBTP`,
-/// plus the number of `4x` points exceeding `-1.0 dBTP`.
+/// Measures the `4x` oversampled true peak of an interleaved stereo stream in `dBTP`
+/// using `qhs_asm_kernels::r128::true_peak_4x_scalar`, plus the count of `4x` points
+/// exceeding `-1.0 dBTP`.
 #[must_use]
 pub fn measure_true_peak_dbtp_stereo(stereo_48k: &[f32]) -> (f32, usize) {
     let frames = stereo_48k.len() / 2;
     if frames == 0 {
         return (-120.0, 0);
     }
-    let mut max_lin = 0.0f32;
+    let mut l_ch = Vec::with_capacity(frames);
+    let mut r_ch = Vec::with_capacity(frames);
+    for frame in stereo_48k.as_chunks::<2>().0 {
+        l_ch.push(if frame[0].is_finite() { frame[0] } else { 0.0 });
+        r_ch.push(if frame[1].is_finite() { frame[1] } else { 0.0 });
+    }
+    let kernel_peak = true_peak_4x_scalar(&l_ch).max(true_peak_4x_scalar(&r_ch));
+    let mut max_lin = kernel_peak;
     let mut above_ceiling = 0usize;
     for f in 0..frames {
         let p = frame_true_peak_4x(stereo_48k, f);
