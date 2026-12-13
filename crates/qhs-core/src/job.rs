@@ -11,9 +11,43 @@ use std::{
 
 use crate::{
     blake3::Hasher,
+    contracts::AudioTrackMeta,
     error::{Error, Result},
     lang::{Iso639_1, NllbLangCode},
 };
+
+/// Descriptor for a discovered audio stream inside a media container.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioTrackInfo {
+    /// Zero-based audio track index.
+    pub index: usize,
+    /// Decoded codec and speaker metadata.
+    pub meta: AudioTrackMeta,
+    /// Optional container language tag.
+    pub lang: Option<Iso639_1>,
+}
+
+/// Optional external script or subtitle input for `0`-audio AI-generated videos.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DubbingSourceMode {
+    /// Standard pipeline: extract and transcribe audio from the media file.
+    #[default]
+    FromMediaAudio,
+    /// Bypass VAD/ASR using an external script or subtitle file (for 0-audio videos).
+    ExternalScript {
+        /// Path to the external script/subtitle file.
+        script_path: std::path::PathBuf,
+    },
+}
+
+/// Extended v0.2.0 media job descriptor supporting 0-audio videos and external script dubbing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExtendedJobConfig {
+    /// Discovered audio tracks (`empty` for 0-audio AI-generated videos).
+    pub audio_tracks: Vec<AudioTrackInfo>,
+    /// Dubbing source mode.
+    pub dubbing_mode: DubbingSourceMode,
+}
 
 /// Bytes hashed from the start, and again from the end, of the media file.
 const WINDOW_BYTES: u64 = 64 * 1024;

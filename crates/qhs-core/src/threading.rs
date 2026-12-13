@@ -2,11 +2,52 @@
 
 use std::{
     any::Any,
+    ops::{Deref, DerefMut},
     panic::{AssertUnwindSafe, catch_unwind},
     thread,
 };
 
 use crate::error::{Error, Result};
+
+/// Cache-line padded wrapper to prevent false sharing between worker threads.
+///
+/// Uses 128-byte alignment on Apple Silicon (`macos`/`aarch64`) and 64-byte
+/// alignment elsewhere.
+#[cfg_attr(all(target_os = "macos", target_arch = "aarch64"), repr(align(128)))]
+#[cfg_attr(
+    not(all(target_os = "macos", target_arch = "aarch64")),
+    repr(align(64))
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CachePadded<T>(pub T);
+
+impl<T> CachePadded<T> {
+    /// Wraps a value in cache-line padding.
+    #[must_use]
+    pub const fn new(value: T) -> Self {
+        Self(value)
+    }
+
+    /// Unwraps the inner value.
+    #[must_use]
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+impl<T> Deref for CachePadded<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T> DerefMut for CachePadded<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
 
 /// The number of physical cores available to the process, and never fewer than one.
 ///

@@ -83,6 +83,177 @@ pub struct MasterTranscript {
     pub segments: Vec<MasterSegment>,
 }
 
+/// Video HDR / Dolby Vision transfer and dynamic-metadata profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HdrFormat {
+    /// Standard Dynamic Range (BT.709 / BT.601).
+    #[default]
+    Sdr,
+    /// HDR10 static SMPTE ST 2084 (PQ) + ST 2086 / MaxCLL.
+    Hdr10,
+    /// HDR10+ dynamic SMPTE ST 2094-40 (ITU-T T.35 SEI).
+    Hdr10Plus,
+    /// Hybrid Log-Gamma (ARIB STD-B67 / BT.2100).
+    Hlg,
+    /// Dolby Vision (`dvcC` / `dvvC` configuration box).
+    DolbyVision {
+        /// Dolby Vision profile (e.g., 5, 7, 8).
+        profile: u8,
+        /// Dolby Vision level.
+        level: u8,
+        /// Whether RPU NAL units (NAL 62) are present.
+        rpu_present: bool,
+        /// Whether Enhancement Layer NAL units (NAL 63) are present.
+        el_present: bool,
+        /// Base-layer signal compatibility ID.
+        bl_signal_compat_id: u8,
+    },
+}
+
+/// Verbatim Dolby Vision container configuration (`dvcC` / `dvvC`) and layer flags.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DolbyVisionMeta {
+    /// Raw `dvcC` or `dvvC` configuration payload bytes.
+    pub dvcc_raw: Vec<u8>,
+    /// Whether Reference Picture Unit (RPU) metadata is present.
+    pub rpu_present: bool,
+    /// Whether an Enhancement Layer (EL) is present.
+    pub el_present: bool,
+}
+
+/// Supported pure-Rust audio codec profiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioCodecProfile {
+    /// Dolby Digital (AC-3, A/52).
+    Ac3,
+    /// Dolby Digital Plus (E-AC-3).
+    Eac3,
+    /// Dolby Digital Plus with Joint Object Coding (Atmos JOC).
+    Eac3AtmosJoc,
+    /// DTS Coherent Acoustics Core.
+    DtsCore,
+    /// DTS-ES (Extended Surround).
+    DtsEs,
+    /// DTS 96/24.
+    Dts9624,
+    /// DTS-HD High Resolution Audio.
+    DtsHdHr,
+    /// DTS-HD Master Audio (XLL lossless).
+    DtsHdMa,
+    /// Dolby TrueHD (lossless).
+    TrueHd,
+    /// Dolby TrueHD with Atmos object audio.
+    TrueHdAtmos,
+    /// Meridian Lossless Packing (DVD-Audio MLP).
+    Mlp,
+    /// Windows Media Audio v1 (`0x0160`).
+    WmaV1,
+    /// Windows Media Audio v2 (`0x0161`).
+    WmaV2,
+    /// Windows Media Audio Professional (`0x0162`).
+    WmaPro,
+    /// Windows Media Audio Lossless (`0x0163`).
+    WmaLossless,
+    /// Advanced Audio Coding (AAC-LC / HE-AAC).
+    Aac,
+    /// Opus.
+    Opus,
+    /// Free Lossless Audio Codec.
+    Flac,
+    /// Apple Lossless Audio Codec.
+    Alac,
+    /// MPEG-1/2 Layer III.
+    Mp3,
+    /// Ogg Vorbis.
+    Vorbis,
+    /// Uncompressed Linear PCM.
+    Pcm,
+}
+
+/// Bitmask of discrete speaker positions (up to 16 channels / 7.1.4 / 9.1.6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpeakerMask(pub u32);
+
+impl SpeakerMask {
+    /// Front Left.
+    pub const FL: u32 = 1 << 0;
+    /// Front Right.
+    pub const FR: u32 = 1 << 1;
+    /// Front Center.
+    pub const FC: u32 = 1 << 2;
+    /// Low Frequency Effects.
+    pub const LFE: u32 = 1 << 3;
+    /// Back Left.
+    pub const BL: u32 = 1 << 4;
+    /// Back Right.
+    pub const BR: u32 = 1 << 5;
+    /// Side Left.
+    pub const SL: u32 = 1 << 6;
+    /// Side Right.
+    pub const SR: u32 = 1 << 7;
+    /// Top Front Left.
+    pub const TFL: u32 = 1 << 8;
+    /// Top Front Right.
+    pub const TFR: u32 = 1 << 9;
+    /// Top Back Left.
+    pub const TBL: u32 = 1 << 10;
+    /// Top Back Right.
+    pub const TBR: u32 = 1 << 11;
+    /// Front Left of Center.
+    pub const FLC: u32 = 1 << 12;
+    /// Front Right of Center.
+    pub const FRC: u32 = 1 << 13;
+    /// Top Side Left.
+    pub const TSL: u32 = 1 << 14;
+    /// Top Side Right.
+    pub const TSR: u32 = 1 << 15;
+
+    /// 1.0 Mono.
+    pub const MONO: Self = Self(Self::FC);
+    /// 2.0 Stereo.
+    pub const STEREO: Self = Self(Self::FL | Self::FR);
+    /// 5.1 Surround.
+    pub const SURROUND_5_1: Self =
+        Self(Self::FL | Self::FR | Self::FC | Self::LFE | Self::BL | Self::BR);
+    /// 7.1 Surround.
+    pub const SURROUND_7_1: Self = Self(
+        Self::FL | Self::FR | Self::FC | Self::LFE | Self::BL | Self::BR | Self::SL | Self::SR,
+    );
+    /// 7.1.4 Atmos Bed.
+    pub const ATMOS_7_1_4: Self = Self(
+        Self::SURROUND_7_1.0 | Self::TFL | Self::TFR | Self::TBL | Self::TBR,
+    );
+    /// 9.1.6 Atmos Bed (16 channels).
+    pub const ATMOS_9_1_6: Self = Self(
+        Self::ATMOS_7_1_4.0 | Self::FLC | Self::FRC | Self::TSL | Self::TSR,
+    );
+
+    /// Number of active speaker channels in the mask.
+    #[must_use]
+    pub const fn channel_count(self) -> u8 {
+        self.0.count_ones() as u8
+    }
+}
+
+/// Metadata extracted for an audio track, preserving codec loudness/DRC tags.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioTrackMeta {
+    /// Codec profile.
+    pub codec: AudioCodecProfile,
+    /// Dialogue normalization (`dialnorm` in dBFS, e.g. `-31..=-1`), if present.
+    pub dialnorm_db: Option<i8>,
+    /// Dynamic range control gain in dB, if present.
+    pub dynrng_db: Option<f32>,
+    /// Discrete speaker layout mask.
+    pub speaker_mask: SpeakerMask,
+    /// Native sample rate in Hz (`44100`, `48000`, `96000`, `192000`, etc.).
+    pub sample_rate: u32,
+    /// Native bit depth (`16`, `24`, `32`).
+    pub bit_depth: u8,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

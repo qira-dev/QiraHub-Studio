@@ -22,11 +22,13 @@ pub mod lang;
 pub mod paths;
 pub mod profile;
 pub mod threading;
+pub mod time;
 pub mod wal;
 
 pub use error::{Error, Result};
 pub use lang::{Iso639_1, NllbLangCode, Script};
 pub use profile::EngineProfile;
+pub use time::{RationalOffset, RationalTime};
 
 #[cfg(test)]
 pub(crate) mod test_support {

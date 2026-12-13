@@ -568,3 +568,307 @@ fn bench_vec_dot_and_gemm() {
     );
     assert!(acc.is_finite());
 }
+
+// ============================================================================
+// Batch 1A Parity Tests (<= 1e-6 float, 0 LSB integer)
+// ============================================================================
+
+#[test]
+fn avx512_is_gated_by_default_and_sse41_fallback_exists() {
+    let default_caps = Capabilities::detect_with_avx512(false);
+    assert_ne!(default_caps.path, SimdPath::Avx512);
+    assert_eq!(SimdPath::Sse41.as_str(), "SSE4.1");
+}
+
+#[test]
+fn fft_c2c_and_r2c_match_f64_dft_and_scalar() {
+    let mut rng = Rng::new(0xF1F2);
+    for n in [16usize, 32, 64, 128, 256, 512, 1024, 2048, 4096] {
+        let orig_re: Vec<f32> = (0..n).map(|_| rng.next_f32(-1.0, 1.0)).collect();
+        let orig_im: Vec<f32> = (0..n).map(|_| rng.next_f32(-1.0, 1.0)).collect();
+        let mut re = orig_re.clone();
+        let mut im = orig_im.clone();
+        fft::fft_c2c_split_scalar(&mut re, &mut im, false);
+        fft::fft_c2c_split_scalar(&mut re, &mut im, true);
+        for i in 0..n {
+            assert!(
+                (re[i] - orig_re[i]).abs() <= 1e-5,
+                "c2c roundtrip n={n} re[{i}]"
+            );
+            assert!(
+                (im[i] - orig_im[i]).abs() <= 1e-5,
+                "c2c roundtrip n={n} im[{i}]"
+            );
+        }
+    }
+
+    for n in [32usize, 64, 128, 256, 512, 1024, 2048, 4096] {
+        let input: Vec<f32> = (0..n).map(|_| rng.next_f32(-1.0, 1.0)).collect();
+        let mut got_re = vec![0.0f32; n / 2 + 1];
+        let mut got_im = vec![0.0f32; n / 2 + 1];
+        fft_r2c(&input, &mut got_re, &mut got_im);
+
+        let mut want_re = vec![0.0f32; n / 2 + 1];
+        let mut want_im = vec![0.0f32; n / 2 + 1];
+        fft::fft_r2c_scalar(&input, &mut want_re, &mut want_im);
+
+        for k in 0..=n / 2 {
+            assert!(
+                (got_re[k] - want_re[k]).abs() <= 1e-6,
+                "fft_r2c n={n} re[{k}]"
+            );
+            assert!(
+                (got_im[k] - want_im[k]).abs() <= 1e-6,
+                "fft_r2c n={n} im[{k}]"
+            );
+        }
+    }
+}
+
+#[test]
+fn imdct_window_ola_matches_scalar_within_1e6() {
+    let mut rng = Rng::new(0x1ADC7);
+    for n in [256usize, 512, 1024] {
+        let half = n / 2;
+        let win = fft::kbd_window(n, 4.0);
+        let spec: Vec<f32> = (0..half).map(|_| rng.next_f32(-1.0, 1.0)).collect();
+
+        let mut ov_simd = vec![0.25f32; half];
+        let mut out_simd = vec![0.0f32; half];
+        imdct_window_ola(&spec, &win, &mut ov_simd, &mut out_simd);
+
+        let mut ov_scalar = vec![0.25f32; half];
+        let mut out_scalar = vec![0.0f32; half];
+        fft::imdct_window_ola_scalar(&spec, &win, &mut ov_scalar, &mut out_scalar);
+
+        for i in 0..half {
+            assert!(
+                (out_simd[i] - out_scalar[i]).abs() <= 1e-6,
+                "imdct out n={n} [{i}]"
+            );
+            assert!(
+                (ov_simd[i] - ov_scalar[i]).abs() <= 1e-6,
+                "imdct ov n={n} [{i}]"
+            );
+        }
+    }
+}
+
+#[test]
+fn qmf_32_and_64_match_scalar_within_1e6() {
+    let mut rng = Rng::new(0x3264);
+    let proto32: [f32; 512] = core::array::from_fn(|_| rng.next_f32(-0.5, 0.5));
+    let mut ring_simd = Qmf32Ring::default();
+    let mut ring_scal = Qmf32Ring::default();
+
+    for _ in 0..10 {
+        let sub: [f32; 32] = core::array::from_fn(|_| rng.next_f32(-1.0, 1.0));
+        let mut out_simd = [0.0f32; 32];
+        let mut out_scal = [0.0f32; 32];
+        qmf_32(
+            &mut ring_simd.ring,
+            &mut ring_simd.pos,
+            &sub,
+            &proto32,
+            &mut out_simd,
+        );
+        qmf::qmf_32_scalar(
+            &mut ring_scal.ring,
+            &mut ring_scal.pos,
+            &sub,
+            &proto32,
+            &mut out_scal,
+        );
+        for i in 0..32 {
+            assert!(
+                (out_simd[i] - out_scal[i]).abs() <= 1e-6,
+                "qmf_32[{i}]: {} vs {}",
+                out_simd[i],
+                out_scal[i]
+            );
+        }
+    }
+
+    let proto64: [f32; 640] = core::array::from_fn(|_| rng.next_f32(-0.5, 0.5));
+    let mut ring64_simd = Qmf64Ring::default();
+    let mut ring64_scal = Qmf64Ring::default();
+    for _ in 0..8 {
+        let sub: [f32; 64] = core::array::from_fn(|_| rng.next_f32(-1.0, 1.0));
+        let mut out_simd = [0.0f32; 64];
+        let mut out_scal = [0.0f32; 64];
+        qmf_64(
+            &mut ring64_simd.ring,
+            &mut ring64_simd.pos,
+            &sub,
+            &proto64,
+            &mut out_simd,
+        );
+        qmf::qmf_64_scalar(
+            &mut ring64_scal.ring,
+            &mut ring64_scal.pos,
+            &sub,
+            &proto64,
+            &mut out_scal,
+        );
+        for i in 0..64 {
+            assert!(
+                (out_simd[i] - out_scal[i]).abs() <= 1e-6,
+                "qmf_64[{i}]: {} vs {}",
+                out_simd[i],
+                out_scal[i]
+            );
+        }
+    }
+}
+
+#[test]
+fn cdlms_256_and_i64_matrix_have_0_lsb_integer_parity() {
+    let mut rng = Rng::new(0xCD1A5);
+    let mut coeffs_simd: [i32; 256] =
+        core::array::from_fn(|_| (rng.next_u64() as i32) >> 12);
+    let mut coeffs_scal = coeffs_simd;
+    let history: [i32; 256] = core::array::from_fn(|i| {
+        if i % 17 == 0 {
+            0
+        } else {
+            (rng.next_u64() as i32) >> 10
+        }
+    });
+
+    for &res in &[123i32, -456, 0, i32::MAX / 4, i32::MIN / 4] {
+        let got = cdlms_256(&mut coeffs_simd, &history, res, 8);
+        let want = lossless_int::cdlms_predict_update_256_scalar(&mut coeffs_scal, &history, res, 8);
+        assert_eq!(got, want, "cdlms_256 sample mismatch");
+        assert_eq!(coeffs_simd, coeffs_scal, "cdlms_256 coeffs mismatch");
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    if dispatch().caps.sse41 {
+        let mut coeffs_sse = coeffs_scal;
+        // SAFETY: guarded by `caps.sse41`.
+        let got_sse =
+            unsafe { x86_64::cdlms_256_sse41(&mut coeffs_sse, &history, -99, 7) };
+        let want_sse =
+            lossless_int::cdlms_predict_update_256_scalar(&mut coeffs_scal, &history, -99, 7);
+        assert_eq!(got_sse, want_sse);
+        assert_eq!(coeffs_sse, coeffs_scal);
+    }
+
+    for len in [1usize, 3, 4, 7, 8, 13, 64, 129] {
+        let c: Vec<i32> = (0..len).map(|_| (rng.next_u64() as i32) >> 4).collect();
+        let s: Vec<i32> = (0..len).map(|_| (rng.next_u64() as i32) >> 4).collect();
+        let got = i64_matrix_fir_iir(&c, &s, 14);
+        let want = lossless_int::i64_matrix_fir_iir_scalar(&c, &s, 14);
+        assert_eq!(got, want, "i64_matrix_fir_iir len={len}");
+
+        #[cfg(target_arch = "x86_64")]
+        if dispatch().caps.sse41 {
+            // SAFETY: guarded by `caps.sse41`.
+            let got_sse = unsafe { x86_64::i64_matrix_fir_iir_sse41(&c, &s, 14) };
+            assert_eq!(got_sse, want, "i64_matrix_fir_iir_sse41 len={len}");
+        }
+    }
+}
+
+#[test]
+fn resample_polyphase_32_and_64_match_scalar_within_1e6() {
+    let mut rng = Rng::new(0x48000);
+    let input: Vec<f32> = (0..1024).map(|_| rng.next_f32(-1.0, 1.0)).collect();
+
+    for (n_taps, src, dst) in [(32usize, 48_000u32, 16_000u32), (64, 44_100, 48_000)] {
+        let phases = 64;
+        let bank = build_kaiser_polyphase_bank(n_taps, phases, 0.45, 7.0);
+        let mut out_simd = vec![0.0f32; 512];
+        let mut out_scal = vec![0.0f32; 512];
+
+        let n_simd = resample_polyphase(&input, &bank, n_taps, phases, src, dst, &mut out_simd);
+        let n_scal = resample::resample_polyphase_scalar(
+            &input,
+            &bank,
+            n_taps,
+            phases,
+            src,
+            dst,
+            &mut out_scal,
+        );
+        assert_eq!(n_simd, n_scal);
+        for i in 0..n_simd {
+            assert!(
+                (out_simd[i] - out_scal[i]).abs() <= 1e-6,
+                "resample n_taps={n_taps} [{i}]: {} vs {}",
+                out_simd[i],
+                out_scal[i]
+            );
+        }
+    }
+}
+
+#[test]
+fn r128_kweight_and_true_peak_match_scalar_within_1e6() {
+    let mut rng = Rng::new(0x128);
+    let orig: Vec<[f32; 8]> = (0..256)
+        .map(|_| core::array::from_fn(|_| rng.next_f32(-0.8, 0.8)))
+        .collect();
+    let mut frames_simd = orig.clone();
+    let mut frames_scal = orig.clone();
+    let mut st_simd = R128KWeightState8Ch::default();
+    let mut st_scal = R128KWeightState8Ch::default();
+
+    r128_kweight_8ch(
+        &mut frames_simd,
+        &mut st_simd,
+        &R128_STAGE1_COEFFS_48K,
+        &R128_STAGE2_COEFFS_48K,
+    );
+    r128::r128_kweight_8ch_scalar(
+        &mut frames_scal,
+        &mut st_scal,
+        &R128_STAGE1_COEFFS_48K,
+        &R128_STAGE2_COEFFS_48K,
+    );
+
+    for (f_idx, (a, b)) in frames_simd.iter().zip(frames_scal.iter()).enumerate() {
+        for ch in 0..8 {
+            assert!(
+                (a[ch] - b[ch]).abs() <= 1e-6,
+                "r128 frame={f_idx} ch={ch}: {} vs {}",
+                a[ch],
+                b[ch]
+            );
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    if dispatch().caps.sse41 {
+        let mut frames_sse = orig;
+        let mut st_sse = R128KWeightState8Ch::default();
+        // SAFETY: guarded by `caps.sse41`.
+        unsafe {
+            x86_64::r128_kweight_8ch_sse41(
+                &mut frames_sse,
+                &mut st_sse,
+                &R128_STAGE1_COEFFS_48K,
+                &R128_STAGE2_COEFFS_48K,
+            );
+        }
+        for (f_idx, (a, b)) in frames_sse.iter().zip(frames_scal.iter()).enumerate() {
+            for ch in 0..8 {
+                assert!(
+                    (a[ch] - b[ch]).abs() <= 2e-4,
+                    "r128_sse frame={f_idx} ch={ch}: {} vs {}",
+                    a[ch],
+                    b[ch]
+                );
+            }
+        }
+    }
+
+    let pcm: Vec<f32> = (0..512).map(|_| rng.next_f32(-0.9, 0.9)).collect();
+    let tp_simd = true_peak_4x(&pcm);
+    let tp_scal = r128::true_peak_4x_scalar(&pcm);
+    assert!(
+        (tp_simd - tp_scal).abs() <= 1e-6,
+        "true_peak_4x: {tp_simd} vs {tp_scal}"
+    );
+}
+

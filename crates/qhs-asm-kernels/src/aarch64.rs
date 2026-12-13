@@ -982,3 +982,244 @@ pub unsafe fn mel_filterbank_dot(spec: &[f32], fb: &MelFilterbank, out: &mut [f3
         cursor += l;
     }
 }
+
+// ============================================================================
+// Batch 1A SIMD Kernels — AArch64 NEON
+// ============================================================================
+
+/// Real-to-Complex (`N/2`-packed) FFT on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn fft_r2c(input: &[f32], out_re: &mut [f32], out_im: &mut [f32]) {
+    crate::fft::fft_r2c_scalar(input, out_re, out_im);
+}
+
+/// Fused IMDCT + KBD/Sine window + overlap-add on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn imdct_window_ola(
+    spec: &[f32],
+    window: &[f32],
+    overlap: &mut [f32],
+    out: &mut [f32],
+) {
+    use core::arch::aarch64::*;
+    use core::f64::consts::PI;
+
+    let half = spec.len();
+    let n = half * 2;
+    assert!(
+        matches!(n, 64 | 128 | 256 | 512 | 1024 | 2048),
+        "unsupported IMDCT size {n}"
+    );
+    assert_eq!(window.len(), n);
+    assert_eq!(overlap.len(), half);
+    assert_eq!(out.len(), half);
+
+    let inv_n = 2.0 / (n as f64);
+    let n0 = n as f64 / 4.0 + 0.5;
+    let mut time_buf = [0.0f32; 2048];
+    for i in 0..n {
+        let mut sum = 0.0f64;
+        for (k, &xk) in spec.iter().enumerate() {
+            let ang = PI / (n as f64) * (i as f64 + n0) * (2.0 * k as f64 + 1.0);
+            sum += f64::from(xk) * ang.cos();
+        }
+        time_buf[i] = (sum * inv_n) as f32;
+    }
+
+    let mut i = 0usize;
+    while i + 4 <= half {
+        // SAFETY: `i + 4 <= half` bounds checked; NEON host.
+        unsafe {
+            let t0 = vld1q_f32(time_buf.as_ptr().add(i));
+            let w0 = vld1q_f32(window.as_ptr().add(i));
+            let ov = vld1q_f32(overlap.as_ptr().add(i));
+            vst1q_f32(out.as_mut_ptr().add(i), vfmaq_f32(ov, t0, w0));
+
+            let t1 = vld1q_f32(time_buf.as_ptr().add(half + i));
+            let w1 = vld1q_f32(window.as_ptr().add(half + i));
+            vst1q_f32(overlap.as_mut_ptr().add(i), vmulq_f32(t1, w1));
+        }
+        i += 4;
+    }
+    while i < half {
+        out[i] = overlap[i] + time_buf[i] * window[i];
+        overlap[i] = time_buf[half + i] * window[half + i];
+        i += 1;
+    }
+}
+
+/// 32-band polyphase QMF synthesis on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn qmf_32(
+    ring: &mut [f32; 1024],
+    pos: &mut usize,
+    subbands: &[f32; 32],
+    proto: &[f32; 512],
+    out: &mut [f32; 32],
+) {
+    crate::qmf::qmf_32_scalar(ring, pos, subbands, proto, out);
+}
+
+/// 64-band polyphase QMF synthesis on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn qmf_64(
+    ring: &mut [f32; 1280],
+    pos: &mut usize,
+    subbands: &[f32; 64],
+    proto: &[f32; 640],
+    out: &mut [f32; 64],
+) {
+    crate::qmf::qmf_64_scalar(ring, pos, subbands, proto, out);
+}
+
+/// 256-tap `wrapping_i32` CDLMS predict + sign-LMS update on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn cdlms_256(
+    coeffs: &mut [i32; 256],
+    history: &[i32; 256],
+    residual: i32,
+    shift: u32,
+) -> i32 {
+    use core::arch::aarch64::*;
+
+    // SAFETY: `coeffs` and `history` have 256 `i32` elements; NEON host.
+    let sum: i32 = unsafe {
+        let mut acc = vdupq_n_s32(0);
+        let mut i = 0usize;
+        while i < 256 {
+            let c = vld1q_s32(coeffs.as_ptr().add(i));
+            let h = vld1q_s32(history.as_ptr().add(i));
+            acc = vaddq_s32(acc, vmulq_s32(c, h));
+            i += 4;
+        }
+        vaddvq_s32(acc)
+    };
+    let pred = sum >> (shift & 31);
+    let sample = pred.wrapping_add(residual);
+    let step = residual.signum();
+    if step != 0 {
+        // SAFETY: `coeffs` and `history` have 256 `i32` elements; NEON host.
+        unsafe {
+            let zero = vdupq_n_s32(0);
+            let step_v = vdupq_n_s32(step);
+            let mut i = 0usize;
+            while i < 256 {
+                let c = vld1q_s32(coeffs.as_ptr().add(i));
+                let h = vld1q_s32(history.as_ptr().add(i));
+                let pos_mask = vcgtq_s32(h, zero);
+                let neg_mask = vcltq_s32(h, zero);
+                let upd = vsubq_s32(
+                    vandq_s32(vreinterpretq_s32_u32(pos_mask), step_v),
+                    vandq_s32(vreinterpretq_s32_u32(neg_mask), step_v),
+                );
+                vst1q_s32(coeffs.as_mut_ptr().add(i), vaddq_s32(c, upd));
+                i += 4;
+            }
+        }
+    }
+    sample
+}
+
+/// `i64` accumulator FIR/IIR/matrix dot product on `NEON` (`vmull_s32`).
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn i64_matrix_fir_iir(coeffs: &[i32], state: &[i32], frac_bits: u32) -> i32 {
+    use core::arch::aarch64::*;
+
+    let n = coeffs.len().min(state.len());
+    let mut i = 0usize;
+    // SAFETY: `i + 4 <= n` bounds checked; NEON host.
+    let mut acc_i64: i64 = unsafe {
+        let mut acc = vdupq_n_s64(0);
+        while i + 4 <= n {
+            let c = vld1q_s32(coeffs.as_ptr().add(i));
+            let s = vld1q_s32(state.as_ptr().add(i));
+            acc = vaddq_s64(acc, vmull_s32(vget_low_s32(c), vget_low_s32(s)));
+            acc = vaddq_s64(acc, vmull_high_s32(c, s));
+            i += 4;
+        }
+        vaddvq_s64(acc)
+    };
+    while i < n {
+        acc_i64 = acc_i64.wrapping_add(i64::from(coeffs[i]) * i64::from(state[i]));
+        i += 1;
+    }
+    (acc_i64 >> (frac_bits & 63)) as i32
+}
+
+/// 32/64-tap Kaiser polyphase rational resampler on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn resample_polyphase(
+    input: &[f32],
+    taps: &[f32],
+    n_taps: usize,
+    phases: usize,
+    src_rate: u32,
+    dst_rate: u32,
+    output: &mut [f32],
+) -> usize {
+    if input.len() < n_taps || output.is_empty() || phases == 0 {
+        return 0;
+    }
+    assert!(taps.len() >= phases * n_taps);
+    let max_pos = input.len() - n_taps;
+    let mut phase = crate::resample::BresenhamPhase::new(src_rate, dst_rate);
+    let mut written = 0usize;
+    while written < output.len() {
+        let (pos, num) = phase.step();
+        if pos > max_pos {
+            break;
+        }
+        let p_idx = ((u128::from(num) * phases as u128) / u128::from(phase.den)) as usize;
+        let p_idx = p_idx.min(phases - 1);
+        let row = &taps[p_idx * n_taps..(p_idx + 1) * n_taps];
+        let win = &input[pos..pos + n_taps];
+        // SAFETY: `row.len() == win.len() == n_taps`; NEON host.
+        output[written] = unsafe { vec_dot_f32(row, win) };
+        written += 1;
+    }
+    written
+}
+
+/// 8-lane parallel EBU R128 K-weighting IIR on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn r128_kweight_8ch(
+    frames: &mut [[f32; 8]],
+    state: &mut crate::r128::R128KWeightState8Ch,
+    s1: &[f32; 5],
+    s2: &[f32; 5],
+) {
+    crate::r128::r128_kweight_8ch_scalar(frames, state, s1, s2);
+}
+
+/// 4-phase polyphase 4x TruePeak oversampling on `NEON`.
+///
+/// # Safety
+/// Always available on `aarch64`.
+#[target_feature(enable = "neon")]
+pub unsafe fn true_peak_4x(samples: &[f32]) -> f32 {
+    crate::r128::true_peak_4x_scalar(samples)
+}

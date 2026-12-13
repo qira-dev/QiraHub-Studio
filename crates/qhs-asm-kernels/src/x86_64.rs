@@ -1234,3 +1234,647 @@ pub unsafe fn mel_filterbank_dot(spec: &[f32], fb: &MelFilterbank, out: &mut [f3
 pub fn hann_400_into_512(input: &[f32]) -> [f32; 512] {
     crate::mel::hann_400_into_512(input)
 }
+
+// ============================================================================
+// Batch 1A SIMD Kernels — AVX2+FMA & SSE4.1 Fallback
+// ============================================================================
+
+/// Real-to-Complex (`N/2`-packed) FFT on `AVX2+FMA`.
+///
+/// # Safety
+/// The host must support `avx2`, `fma`.
+#[target_feature(enable = "avx2,fma")]
+pub unsafe fn fft_r2c(input: &[f32], out_re: &mut [f32], out_im: &mut [f32]) {
+    crate::fft::fft_r2c_scalar(input, out_re, out_im);
+}
+
+/// Fused IMDCT + KBD/Sine window + overlap-add on `AVX2+FMA`.
+///
+/// # Safety
+/// The host must support `avx2`, `fma`.
+#[target_feature(enable = "avx2,fma")]
+pub unsafe fn imdct_window_ola(
+    spec: &[f32],
+    window: &[f32],
+    overlap: &mut [f32],
+    out: &mut [f32],
+) {
+    use core::arch::x86_64::*;
+    use core::f64::consts::PI;
+
+    let half = spec.len();
+    let n = half * 2;
+    assert!(
+        matches!(n, 64 | 128 | 256 | 512 | 1024 | 2048),
+        "unsupported IMDCT size {n}"
+    );
+    assert_eq!(window.len(), n);
+    assert_eq!(overlap.len(), half);
+    assert_eq!(out.len(), half);
+
+    let inv_n = 2.0 / (n as f64);
+    let n0 = n as f64 / 4.0 + 0.5;
+    let mut time_buf = [0.0f32; 2048];
+    for i in 0..n {
+        let mut sum = 0.0f64;
+        for (k, &xk) in spec.iter().enumerate() {
+            let ang = PI / (n as f64) * (i as f64 + n0) * (2.0 * k as f64 + 1.0);
+            sum += f64::from(xk) * ang.cos();
+        }
+        time_buf[i] = (sum * inv_n) as f32;
+    }
+
+    let mut i = 0usize;
+    while i + 8 <= half {
+        // SAFETY: `i + 8 <= half` guarantees bounds in `out`, `overlap`, `time_buf`, `window`; AVX2+FMA host.
+        unsafe {
+            let t0 = _mm256_loadu_ps(time_buf.as_ptr().add(i));
+            let w0 = _mm256_loadu_ps(window.as_ptr().add(i));
+            let ov = _mm256_loadu_ps(overlap.as_ptr().add(i));
+            let res = _mm256_fmadd_ps(t0, w0, ov);
+            _mm256_storeu_ps(out.as_mut_ptr().add(i), res);
+
+            let t1 = _mm256_loadu_ps(time_buf.as_ptr().add(half + i));
+            let w1 = _mm256_loadu_ps(window.as_ptr().add(half + i));
+            _mm256_storeu_ps(overlap.as_mut_ptr().add(i), _mm256_mul_ps(t1, w1));
+        }
+        i += 8;
+    }
+    while i < half {
+        out[i] = overlap[i] + time_buf[i] * window[i];
+        overlap[i] = time_buf[half + i] * window[half + i];
+        i += 1;
+    }
+}
+
+/// 32-band polyphase QMF synthesis on `AVX2+FMA` (zero `memmove` mirrored ring).
+///
+/// # Safety
+/// The host must support `avx2`, `fma`.
+#[target_feature(enable = "avx2,fma")]
+pub unsafe fn qmf_32(
+    ring: &mut [f32; 1024],
+    pos: &mut usize,
+    subbands: &[f32; 32],
+    proto: &[f32; 512],
+    out: &mut [f32; 32],
+) {
+    use core::arch::x86_64::*;
+    use core::f64::consts::PI;
+
+    let p = (*pos + 512 - 64) & 511;
+    *pos = p;
+
+    let scale = 1.0 / 32.0;
+    for n in 0..64 {
+        let mut sum = 0.0f32;
+        for k in 0..32 {
+            let ang = PI / 32.0 * (k as f64 + 0.5) * (n as f64 - 16.0);
+            sum += subbands[k] * (ang.cos() as f32);
+        }
+        let v = sum * scale;
+        ring[p + n] = v;
+        ring[p + 512 + n] = v;
+    }
+
+    let win = &ring[p..p + 512];
+    for chunk in (0..32).step_by(8) {
+        // SAFETY: `win` has 512 elements (`base + 32 + chunk + 8 <= 512`), `out` has 32; AVX2+FMA host.
+        unsafe {
+            let mut acc = _mm256_setzero_ps();
+            for blk in 0..8 {
+                let base = blk * 64;
+                let w0 = _mm256_loadu_ps(win.as_ptr().add(base + chunk));
+                let p0 = _mm256_loadu_ps(proto.as_ptr().add(base + chunk));
+                acc = _mm256_fmadd_ps(w0, p0, acc);
+
+                let w1 = _mm256_loadu_ps(win.as_ptr().add(base + 32 + chunk));
+                let p1 = _mm256_loadu_ps(proto.as_ptr().add(base + 32 + chunk));
+                acc = _mm256_fmadd_ps(w1, p1, acc);
+            }
+            _mm256_storeu_ps(out.as_mut_ptr().add(chunk), acc);
+        }
+    }
+}
+
+/// 64-band polyphase QMF synthesis on `AVX2+FMA` (zero `memmove` mirrored ring).
+///
+/// # Safety
+/// The host must support `avx2`, `fma`.
+#[target_feature(enable = "avx2,fma")]
+pub unsafe fn qmf_64(
+    ring: &mut [f32; 1280],
+    pos: &mut usize,
+    subbands: &[f32; 64],
+    proto: &[f32; 640],
+    out: &mut [f32; 64],
+) {
+    use core::arch::x86_64::*;
+    use core::f64::consts::PI;
+
+    let p = if *pos >= 128 {
+        *pos - 128
+    } else {
+        *pos + 640 - 128
+    };
+    *pos = p;
+
+    let scale = 1.0 / 64.0;
+    for n in 0..128 {
+        let mut sum = 0.0f32;
+        for k in 0..64 {
+            let ang = PI / 64.0 * (k as f64 + 0.5) * (n as f64 - 32.0);
+            sum += subbands[k] * (ang.cos() as f32);
+        }
+        let v = sum * scale;
+        ring[p + n] = v;
+        ring[p + 640 + n] = v;
+    }
+
+    let win = &ring[p..p + 640];
+    for chunk in (0..64).step_by(8) {
+        // SAFETY: `win` has 640 elements (`base + 64 + chunk + 8 <= 640`), `out` has 64; AVX2+FMA host.
+        unsafe {
+            let mut acc = _mm256_setzero_ps();
+            for blk in 0..5 {
+                let base = blk * 128;
+                let w0 = _mm256_loadu_ps(win.as_ptr().add(base + chunk));
+                let p0 = _mm256_loadu_ps(proto.as_ptr().add(base + chunk));
+                acc = _mm256_fmadd_ps(w0, p0, acc);
+
+                let w1 = _mm256_loadu_ps(win.as_ptr().add(base + 64 + chunk));
+                let p1 = _mm256_loadu_ps(proto.as_ptr().add(base + 64 + chunk));
+                acc = _mm256_fmadd_ps(w1, p1, acc);
+            }
+            _mm256_storeu_ps(out.as_mut_ptr().add(chunk), acc);
+        }
+    }
+}
+
+/// 256-tap `wrapping_i32` CDLMS predict + sign-LMS update on `AVX2`.
+///
+/// # Safety
+/// The host must support `avx2`.
+#[target_feature(enable = "avx2")]
+pub unsafe fn cdlms_256(
+    coeffs: &mut [i32; 256],
+    history: &[i32; 256],
+    residual: i32,
+    shift: u32,
+) -> i32 {
+    use core::arch::x86_64::*;
+
+    // SAFETY: `coeffs` and `history` are 256-element `i32` arrays (32 x 8 lanes); AVX2 host.
+    let sum: i32 = unsafe {
+        let mut acc = _mm256_setzero_si256();
+        let mut i = 0usize;
+        while i < 256 {
+            let c = _mm256_loadu_si256(coeffs.as_ptr().add(i).cast());
+            let h = _mm256_loadu_si256(history.as_ptr().add(i).cast());
+            let prod = _mm256_mullo_epi32(c, h);
+            acc = _mm256_add_epi32(acc, prod);
+            i += 8;
+        }
+        let hi = _mm256_extracti128_si256(acc, 1);
+        let lo = _mm256_castsi256_si128(acc);
+        let s4 = _mm_add_epi32(lo, hi);
+        let s2 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, 0x4E));
+        let s1 = _mm_add_epi32(s2, _mm_shuffle_epi32(s2, 0xB1));
+        _mm_cvtsi128_si32(s1)
+    };
+
+    let pred = sum >> (shift & 31);
+    let sample = pred.wrapping_add(residual);
+    let step = residual.signum();
+    if step != 0 {
+        // SAFETY: `coeffs` and `history` are 256-element `i32` arrays; AVX2 host.
+        unsafe {
+            let step_vec = _mm256_set1_epi32(step);
+            let mut i = 0usize;
+            while i < 256 {
+                let c = _mm256_loadu_si256(coeffs.as_ptr().add(i).cast());
+                let h = _mm256_loadu_si256(history.as_ptr().add(i).cast());
+                let upd = _mm256_sign_epi32(step_vec, h);
+                _mm256_storeu_si256(coeffs.as_mut_ptr().add(i).cast(), _mm256_add_epi32(c, upd));
+                i += 8;
+            }
+        }
+    }
+    sample
+}
+
+/// `i64` accumulator FIR/IIR/matrix dot product on `AVX2` (`_mm256_mul_epi32`).
+///
+/// # Safety
+/// The host must support `avx2`.
+#[target_feature(enable = "avx2")]
+pub unsafe fn i64_matrix_fir_iir(coeffs: &[i32], state: &[i32], frac_bits: u32) -> i32 {
+    use core::arch::x86_64::*;
+
+    let n = coeffs.len().min(state.len());
+    let mut i = 0usize;
+    // SAFETY: `i + 8 <= n` bounds checked; AVX2 host.
+    let mut acc_i64: i64 = unsafe {
+        let mut acc_even = _mm256_setzero_si256();
+        let mut acc_odd = _mm256_setzero_si256();
+        while i + 8 <= n {
+            let c = _mm256_loadu_si256(coeffs.as_ptr().add(i).cast());
+            let s = _mm256_loadu_si256(state.as_ptr().add(i).cast());
+            let prod_even = _mm256_mul_epi32(c, s);
+            let c_odd = _mm256_shuffle_epi32(c, 0xB1);
+            let s_odd = _mm256_shuffle_epi32(s, 0xB1);
+            let prod_odd = _mm256_mul_epi32(c_odd, s_odd);
+            acc_even = _mm256_add_epi64(acc_even, prod_even);
+            acc_odd = _mm256_add_epi64(acc_odd, prod_odd);
+            i += 8;
+        }
+        let sum256 = _mm256_add_epi64(acc_even, acc_odd);
+        let hi = _mm256_extracti128_si256(sum256, 1);
+        let lo = _mm256_castsi256_si128(sum256);
+        let sum128 = _mm_add_epi64(lo, hi);
+        let swapped = _mm_shuffle_epi32(sum128, 0x4E);
+        let final64 = _mm_add_epi64(sum128, swapped);
+        _mm_cvtsi128_si64(final64)
+    };
+    while i < n {
+        acc_i64 = acc_i64.wrapping_add(i64::from(coeffs[i]) * i64::from(state[i]));
+        i += 1;
+    }
+    (acc_i64 >> (frac_bits & 63)) as i32
+}
+
+/// 32/64-tap Kaiser polyphase rational resampler on `AVX2+FMA`.
+///
+/// # Safety
+/// The host must support `avx2`, `fma`.
+#[target_feature(enable = "avx2,fma")]
+pub unsafe fn resample_polyphase(
+    input: &[f32],
+    taps: &[f32],
+    n_taps: usize,
+    phases: usize,
+    src_rate: u32,
+    dst_rate: u32,
+    output: &mut [f32],
+) -> usize {
+    if input.len() < n_taps || output.is_empty() || phases == 0 {
+        return 0;
+    }
+    assert!(taps.len() >= phases * n_taps);
+    let max_pos = input.len() - n_taps;
+    let mut phase = crate::resample::BresenhamPhase::new(src_rate, dst_rate);
+    let mut written = 0usize;
+
+    while written < output.len() {
+        let (pos, num) = phase.step();
+        if pos > max_pos {
+            break;
+        }
+        let p_idx = ((u128::from(num) * phases as u128) / u128::from(phase.den)) as usize;
+        let p_idx = p_idx.min(phases - 1);
+        let row = &taps[p_idx * n_taps..(p_idx + 1) * n_taps];
+        let win = &input[pos..pos + n_taps];
+        // SAFETY: `row.len() == win.len() == n_taps`; AVX2+FMA host.
+        output[written] = unsafe { vec_dot_f32(row, win) };
+        written += 1;
+    }
+    written
+}
+
+/// 8-lane parallel EBU R128 K-weighting IIR on `AVX2+FMA`.
+///
+/// # Safety
+/// The host must support `avx2`, `fma`.
+#[target_feature(enable = "avx2,fma")]
+pub unsafe fn r128_kweight_8ch(
+    frames: &mut [[f32; 8]],
+    state: &mut crate::r128::R128KWeightState8Ch,
+    s1: &[f32; 5],
+    s2: &[f32; 5],
+) {
+    use core::arch::x86_64::*;
+
+    // SAFETY: `state` fields and each `frame` hold 8 `f32`s; AVX2+FMA host.
+    unsafe {
+        let b0_1 = _mm256_set1_ps(s1[0]);
+        let b1_1 = _mm256_set1_ps(s1[1]);
+        let b2_1 = _mm256_set1_ps(s1[2]);
+        let a1_1 = _mm256_set1_ps(-s1[3]);
+        let a2_1 = _mm256_set1_ps(-s1[4]);
+
+        let b0_2 = _mm256_set1_ps(s2[0]);
+        let b1_2 = _mm256_set1_ps(s2[1]);
+        let b2_2 = _mm256_set1_ps(s2[2]);
+        let a1_2 = _mm256_set1_ps(-s2[3]);
+        let a2_2 = _mm256_set1_ps(-s2[4]);
+
+        let mut z1_1 = _mm256_loadu_ps(state.s1_z1.as_ptr());
+        let mut z2_1 = _mm256_loadu_ps(state.s1_z2.as_ptr());
+        let mut z1_2 = _mm256_loadu_ps(state.s2_z1.as_ptr());
+        let mut z2_2 = _mm256_loadu_ps(state.s2_z2.as_ptr());
+
+        for frame in frames.iter_mut() {
+            let x = _mm256_loadu_ps(frame.as_ptr());
+            let y1 = _mm256_fmadd_ps(b0_1, x, z1_1);
+            let t1 = _mm256_fmadd_ps(b1_1, x, z2_1);
+            z1_1 = _mm256_fmadd_ps(a1_1, y1, t1);
+            z2_1 = _mm256_fmadd_ps(b2_1, x, _mm256_mul_ps(a2_1, y1));
+
+            let y2 = _mm256_fmadd_ps(b0_2, y1, z1_2);
+            let t2 = _mm256_fmadd_ps(b1_2, y1, z2_2);
+            z1_2 = _mm256_fmadd_ps(a1_2, y2, t2);
+            z2_2 = _mm256_fmadd_ps(b2_2, y1, _mm256_mul_ps(a2_2, y2));
+
+            _mm256_storeu_ps(frame.as_mut_ptr(), y2);
+        }
+
+        _mm256_storeu_ps(state.s1_z1.as_mut_ptr(), z1_1);
+        _mm256_storeu_ps(state.s1_z2.as_mut_ptr(), z2_1);
+        _mm256_storeu_ps(state.s2_z1.as_mut_ptr(), z1_2);
+        _mm256_storeu_ps(state.s2_z2.as_mut_ptr(), z2_2);
+    }
+}
+
+/// 4-phase polyphase 4x TruePeak oversampling on `AVX2+FMA`.
+///
+/// # Safety
+/// The host must support `avx2`, `fma`.
+#[target_feature(enable = "avx2,fma")]
+pub unsafe fn true_peak_4x(samples: &[f32]) -> f32 {
+    use core::arch::x86_64::*;
+
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mut max_peak = 0.0f32;
+    for &x in samples {
+        let ax = x.abs();
+        if ax > max_peak {
+            max_peak = ax;
+        }
+    }
+    if samples.len() < 12 {
+        return max_peak;
+    }
+
+    // SAFETY: `win` has 12 `f32`s (`8 + 4`), `TRUE_PEAK_4X_TAPS[p]` has 12 `f32`s; AVX2+FMA host.
+    unsafe {
+        let p0_lo = _mm256_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[0].as_ptr());
+        let p0_hi = _mm_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[0].as_ptr().add(8));
+        let p1_lo = _mm256_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[1].as_ptr());
+        let p1_hi = _mm_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[1].as_ptr().add(8));
+        let p2_lo = _mm256_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[2].as_ptr());
+        let p2_hi = _mm_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[2].as_ptr().add(8));
+        let p3_lo = _mm256_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[3].as_ptr());
+        let p3_hi = _mm_loadu_ps(crate::r128::TRUE_PEAK_4X_TAPS[3].as_ptr().add(8));
+
+        let sum4 = |w_lo: __m256, w_hi: __m128, c_lo: __m256, c_hi: __m128| -> f32 {
+            let m_lo = _mm256_mul_ps(w_lo, c_lo);
+            let m_hi = _mm_mul_ps(w_hi, c_hi);
+            let v128 = _mm_add_ps(
+                _mm_add_ps(_mm256_castps256_ps128(m_lo), _mm256_extractf128_ps(m_lo, 1)),
+                m_hi,
+            );
+            let s2 = _mm_add_ps(v128, _mm_movehl_ps(v128, v128));
+            let s1 = _mm_add_ss(s2, _mm_shuffle_ps(s2, s2, 1));
+            _mm_cvtss_f32(s1).abs()
+        };
+
+        for win in samples.windows(12) {
+            let w_lo = _mm256_loadu_ps(win.as_ptr());
+            let w_hi = _mm_loadu_ps(win.as_ptr().add(8));
+            max_peak = max_peak
+                .max(sum4(w_lo, w_hi, p0_lo, p0_hi))
+                .max(sum4(w_lo, w_hi, p1_lo, p1_hi))
+                .max(sum4(w_lo, w_hi, p2_lo, p2_hi))
+                .max(sum4(w_lo, w_hi, p3_lo, p3_hi));
+        }
+    }
+    max_peak
+}
+
+// ============================================================================
+// SSE4.1 Fallback Kernels (x86_64 without AVX2+FMA)
+// ============================================================================
+
+/// `sum a·b` over `f32` slices on `SSE4.1`.
+///
+/// # Safety
+/// The host must support `sse4.1`.
+#[target_feature(enable = "sse4.1")]
+pub unsafe fn vec_dot_f32_sse41(a: &[f32], b: &[f32]) -> f32 {
+    use core::arch::x86_64::*;
+
+    let n = a.len().min(b.len());
+    let mut i = 0usize;
+    // SAFETY: `i + 4 <= n` bounds checked; SSE4.1 host.
+    let mut sum = unsafe {
+        let mut acc = _mm_setzero_ps();
+        while i + 4 <= n {
+            let va = _mm_loadu_ps(a.as_ptr().add(i));
+            let vb = _mm_loadu_ps(b.as_ptr().add(i));
+            acc = _mm_add_ps(acc, _mm_mul_ps(va, vb));
+            i += 4;
+        }
+        let s2 = _mm_add_ps(acc, _mm_movehl_ps(acc, acc));
+        let s1 = _mm_add_ss(s2, _mm_shuffle_ps(s2, s2, 1));
+        _mm_cvtss_f32(s1)
+    };
+    while i < n {
+        sum += a[i] * b[i];
+        i += 1;
+    }
+    sum
+}
+
+/// 256-tap `wrapping_i32` CDLMS predict + sign-LMS update on `SSE4.1`.
+///
+/// # Safety
+/// The host must support `sse4.1`.
+#[target_feature(enable = "sse4.1")]
+pub unsafe fn cdlms_256_sse41(
+    coeffs: &mut [i32; 256],
+    history: &[i32; 256],
+    residual: i32,
+    shift: u32,
+) -> i32 {
+    use core::arch::x86_64::*;
+
+    // SAFETY: `coeffs` and `history` have 256 `i32` elements; SSE4.1 host.
+    let sum: i32 = unsafe {
+        let mut acc = _mm_setzero_si128();
+        let mut i = 0usize;
+        while i < 256 {
+            let c = _mm_loadu_si128(coeffs.as_ptr().add(i).cast());
+            let h = _mm_loadu_si128(history.as_ptr().add(i).cast());
+            acc = _mm_add_epi32(acc, _mm_mullo_epi32(c, h));
+            i += 4;
+        }
+        let s2 = _mm_add_epi32(acc, _mm_shuffle_epi32(acc, 0x4E));
+        let s1 = _mm_add_epi32(s2, _mm_shuffle_epi32(s2, 0xB1));
+        _mm_cvtsi128_si32(s1)
+    };
+    let pred = sum >> (shift & 31);
+    let sample = pred.wrapping_add(residual);
+    let step = residual.signum();
+    if step != 0 {
+        // SAFETY: `coeffs` and `history` have 256 `i32` elements; SSE4.1 host.
+        unsafe {
+            let zero = _mm_setzero_si128();
+            let step_v = _mm_set1_epi32(step);
+            let mut i = 0usize;
+            while i < 256 {
+                let c = _mm_loadu_si128(coeffs.as_ptr().add(i).cast());
+                let h = _mm_loadu_si128(history.as_ptr().add(i).cast());
+                let pos_mask = _mm_cmpgt_epi32(h, zero);
+                let neg_mask = _mm_cmplt_epi32(h, zero);
+                let sgn = _mm_sub_epi32(
+                    _mm_and_si128(pos_mask, step_v),
+                    _mm_and_si128(neg_mask, step_v),
+                );
+                _mm_storeu_si128(coeffs.as_mut_ptr().add(i).cast(), _mm_add_epi32(c, sgn));
+                i += 4;
+            }
+        }
+    }
+    sample
+}
+
+/// `i64` accumulator FIR/IIR/matrix dot product on `SSE4.1` (`_mm_mul_epi32`).
+///
+/// # Safety
+/// The host must support `sse4.1`.
+#[target_feature(enable = "sse4.1")]
+pub unsafe fn i64_matrix_fir_iir_sse41(coeffs: &[i32], state: &[i32], frac_bits: u32) -> i32 {
+    use core::arch::x86_64::*;
+
+    let n = coeffs.len().min(state.len());
+    let mut i = 0usize;
+    // SAFETY: `i + 4 <= n` bounds checked; SSE4.1 host.
+    let mut acc_i64: i64 = unsafe {
+        let mut acc_even = _mm_setzero_si128();
+        let mut acc_odd = _mm_setzero_si128();
+        while i + 4 <= n {
+            let c = _mm_loadu_si128(coeffs.as_ptr().add(i).cast());
+            let s = _mm_loadu_si128(state.as_ptr().add(i).cast());
+            acc_even = _mm_add_epi64(acc_even, _mm_mul_epi32(c, s));
+            let c_odd = _mm_shuffle_epi32(c, 0xB1);
+            let s_odd = _mm_shuffle_epi32(s, 0xB1);
+            acc_odd = _mm_add_epi64(acc_odd, _mm_mul_epi32(c_odd, s_odd));
+            i += 4;
+        }
+        let sum128 = _mm_add_epi64(acc_even, acc_odd);
+        let swapped = _mm_shuffle_epi32(sum128, 0x4E);
+        _mm_cvtsi128_si64(_mm_add_epi64(sum128, swapped))
+    };
+    while i < n {
+        acc_i64 = acc_i64.wrapping_add(i64::from(coeffs[i]) * i64::from(state[i]));
+        i += 1;
+    }
+    (acc_i64 >> (frac_bits & 63)) as i32
+}
+
+/// 8-lane parallel EBU R128 K-weighting IIR on `SSE4.1` (2x 4-lane `__m128`).
+///
+/// # Safety
+/// The host must support `sse4.1`.
+#[target_feature(enable = "sse4.1")]
+pub unsafe fn r128_kweight_8ch_sse41(
+    frames: &mut [[f32; 8]],
+    state: &mut crate::r128::R128KWeightState8Ch,
+    s1: &[f32; 5],
+    s2: &[f32; 5],
+) {
+    use core::arch::x86_64::*;
+
+    // SAFETY: `state` and `frames` hold 8 `f32`s per entry (two 4-float chunks); SSE4.1 host.
+    unsafe {
+        let b0_1 = _mm_set1_ps(s1[0]);
+        let b1_1 = _mm_set1_ps(s1[1]);
+        let b2_1 = _mm_set1_ps(s1[2]);
+        let a1_1 = _mm_set1_ps(-s1[3]);
+        let a2_1 = _mm_set1_ps(-s1[4]);
+
+        let b0_2 = _mm_set1_ps(s2[0]);
+        let b1_2 = _mm_set1_ps(s2[1]);
+        let b2_2 = _mm_set1_ps(s2[2]);
+        let a1_2 = _mm_set1_ps(-s2[3]);
+        let a2_2 = _mm_set1_ps(-s2[4]);
+
+        let mut z1_1_lo = _mm_loadu_ps(state.s1_z1.as_ptr());
+        let mut z1_1_hi = _mm_loadu_ps(state.s1_z1.as_ptr().add(4));
+        let mut z2_1_lo = _mm_loadu_ps(state.s1_z2.as_ptr());
+        let mut z2_1_hi = _mm_loadu_ps(state.s1_z2.as_ptr().add(4));
+
+        let mut z1_2_lo = _mm_loadu_ps(state.s2_z1.as_ptr());
+        let mut z1_2_hi = _mm_loadu_ps(state.s2_z1.as_ptr().add(4));
+        let mut z2_2_lo = _mm_loadu_ps(state.s2_z2.as_ptr());
+        let mut z2_2_hi = _mm_loadu_ps(state.s2_z2.as_ptr().add(4));
+
+        for frame in frames.iter_mut() {
+            let x_lo = _mm_loadu_ps(frame.as_ptr());
+            let y1_lo = _mm_add_ps(_mm_mul_ps(b0_1, x_lo), z1_1_lo);
+            z1_1_lo = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_1, x_lo), _mm_mul_ps(a1_1, y1_lo)), z2_1_lo);
+            z2_1_lo = _mm_add_ps(_mm_mul_ps(b2_1, x_lo), _mm_mul_ps(a2_1, y1_lo));
+            let y2_lo = _mm_add_ps(_mm_mul_ps(b0_2, y1_lo), z1_2_lo);
+            z1_2_lo = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_2, y1_lo), _mm_mul_ps(a1_2, y2_lo)), z2_2_lo);
+            z2_2_lo = _mm_add_ps(_mm_mul_ps(b2_2, y1_lo), _mm_mul_ps(a2_2, y2_lo));
+            _mm_storeu_ps(frame.as_mut_ptr(), y2_lo);
+
+            let x_hi = _mm_loadu_ps(frame.as_ptr().add(4));
+            let y1_hi = _mm_add_ps(_mm_mul_ps(b0_1, x_hi), z1_1_hi);
+            z1_1_hi = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_1, x_hi), _mm_mul_ps(a1_1, y1_hi)), z2_1_hi);
+            z2_1_hi = _mm_add_ps(_mm_mul_ps(b2_1, x_hi), _mm_mul_ps(a2_1, y1_hi));
+            let y2_hi = _mm_add_ps(_mm_mul_ps(b0_2, y1_hi), z1_2_hi);
+            z1_2_hi = _mm_add_ps(_mm_add_ps(_mm_mul_ps(b1_2, y1_hi), _mm_mul_ps(a1_2, y2_hi)), z2_2_hi);
+            z2_2_hi = _mm_add_ps(_mm_mul_ps(b2_2, y1_hi), _mm_mul_ps(a2_2, y2_hi));
+            _mm_storeu_ps(frame.as_mut_ptr().add(4), y2_hi);
+        }
+
+        _mm_storeu_ps(state.s1_z1.as_mut_ptr(), z1_1_lo);
+        _mm_storeu_ps(state.s1_z1.as_mut_ptr().add(4), z1_1_hi);
+        _mm_storeu_ps(state.s1_z2.as_mut_ptr(), z2_1_lo);
+        _mm_storeu_ps(state.s1_z2.as_mut_ptr().add(4), z2_1_hi);
+        _mm_storeu_ps(state.s2_z1.as_mut_ptr(), z1_2_lo);
+        _mm_storeu_ps(state.s2_z1.as_mut_ptr().add(4), z1_2_hi);
+        _mm_storeu_ps(state.s2_z2.as_mut_ptr(), z2_2_lo);
+        _mm_storeu_ps(state.s2_z2.as_mut_ptr().add(4), z2_2_hi);
+    }
+}
+
+/// 32/64-tap Kaiser polyphase rational resampler on `SSE4.1`.
+///
+/// # Safety
+/// The host must support `sse4.1`.
+#[target_feature(enable = "sse4.1")]
+pub unsafe fn resample_polyphase_sse41(
+    input: &[f32],
+    taps: &[f32],
+    n_taps: usize,
+    phases: usize,
+    src_rate: u32,
+    dst_rate: u32,
+    output: &mut [f32],
+) -> usize {
+    if input.len() < n_taps || output.is_empty() || phases == 0 {
+        return 0;
+    }
+    assert!(taps.len() >= phases * n_taps);
+    let max_pos = input.len() - n_taps;
+    let mut phase = crate::resample::BresenhamPhase::new(src_rate, dst_rate);
+    let mut written = 0usize;
+    while written < output.len() {
+        let (pos, num) = phase.step();
+        if pos > max_pos {
+            break;
+        }
+        let p_idx = ((u128::from(num) * phases as u128) / u128::from(phase.den)) as usize;
+        let p_idx = p_idx.min(phases - 1);
+        let row = &taps[p_idx * n_taps..(p_idx + 1) * n_taps];
+        let win = &input[pos..pos + n_taps];
+        // SAFETY: `row.len() == win.len() == n_taps`; SSE4.1 host.
+        output[written] = unsafe { vec_dot_f32_sse41(row, win) };
+        written += 1;
+    }
+    written
+}

@@ -16,9 +16,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    contracts::{MasterSegment, MasterTranscript, SpeechSegment},
+    contracts::{HdrFormat, MasterSegment, MasterTranscript, SpeechSegment},
     error::{Error, Result},
     lang::NllbLangCode,
+    time::RationalTime,
 };
 
 /// File name of the checkpoint log inside a job directory.
@@ -55,13 +56,20 @@ pub enum WalRecord {
         /// The translation.
         text: String,
     },
+    /// Media timeline & HDR checkpoint metadata.
+    MediaMeta {
+        /// Initial presentation timestamp base.
+        pts_base: RationalTime,
+        /// Detected HDR / Dolby Vision format.
+        hdr_format: HdrFormat,
+    },
 }
 
 impl WalRecord {
     /// The segment the record is about, if it is about one.
     pub fn seg_id(&self) -> Option<u32> {
         match self {
-            Self::VadPlan { .. } => None,
+            Self::VadPlan { .. } | Self::MediaMeta { .. } => None,
             Self::AsrDone { seg_id, .. } | Self::TrDone { seg_id, .. } => Some(*seg_id),
         }
     }
@@ -99,6 +107,11 @@ impl WalRecord {
                 segment.validate()?;
             }
             Self::TrDone { .. } => {}
+            Self::MediaMeta { pts_base, .. } => {
+                if pts_base.den == 0 {
+                    return Err("pts_base denominator must be non-zero".to_owned());
+                }
+            }
         }
         Ok(())
     }
@@ -209,6 +222,10 @@ pub struct WalState {
     pub asr_done: BTreeMap<u32, MasterSegment>,
     /// Translations by target language and segment id.
     pub tr_done: BTreeMap<(NllbLangCode, u32), String>,
+    /// Optional rational PTS base recorded by media probing.
+    pub media_pts_base: Option<RationalTime>,
+    /// Optional HDR / Dolby Vision format recorded by media probing.
+    pub hdr_format: Option<HdrFormat>,
 }
 
 impl WalState {
@@ -275,6 +292,13 @@ impl WalState {
             }
             WalRecord::TrDone { lang, seg_id, text } => {
                 self.tr_done.insert((lang, seg_id), text);
+            }
+            WalRecord::MediaMeta {
+                pts_base,
+                hdr_format,
+            } => {
+                self.media_pts_base = Some(pts_base);
+                self.hdr_format = Some(hdr_format);
             }
         }
     }
