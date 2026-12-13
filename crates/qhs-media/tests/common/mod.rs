@@ -1,9 +1,8 @@
 //! Shared helpers for `qhs-media` integration tests.
 //!
-//! Every file here is written by this module or, for the compressed
-//! containers, generated once with an external `ffmpeg`. The engine under
-//! test never calls FFmpeg unless a test explicitly passes
-//! `ffmpeg_fallback: true`.
+//! Every file here is written by this module or, for synthetic compressed
+//! fixtures in tests, generated offline. The engine under test is 100%
+//! Zero-FFmpeg pure Rust and never invokes external binaries.
 #![allow(dead_code)]
 
 use std::{
