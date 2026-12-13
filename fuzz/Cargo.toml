@@ -1,0 +1,23 @@
+[package]
+name = "qhs-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+qhs-core = { path = "../crates/qhs-core" }
+qhs-media = { path = "../crates/qhs-media" }
+qhs-mux = { path = "../crates/qhs-mux" }
+
+[[bin]]
+name = "fuzz_ac3_eac3_joc"
+path = "fuzz_targets/fuzz_ac3_eac3_joc.rs"
+test = false
+doc = false
+bench = false

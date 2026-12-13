@@ -92,29 +92,29 @@ cargo clippy -p qhs-asm-kernels -p qhs-core --all-targets -- -D warnings
 ---
 
 ### Batch 2 — Pure-Rust AC-3, E-AC-3 & Dolby Atmos JOC (`qhs-media`)
-**Status:** `- [ ]` Pending
+**Status:** `- [x]` Complete
 
 #### 2A. Unified Decoder Trait & Fuzz Workspace Scaffold
-- [ ] Create `crates/qhs-media/src/codecs/mod.rs` defining:
+- [x] Create `crates/qhs-media/src/codecs/mod.rs` defining:
   - `DecoderMode { CoreBedOnly, FullAtmosJoc }`
   - `AudioFrameBuf { pub planes: Vec<Vec<f32>>, pub sample_rate: u32, pub channels: u8, pub frames: usize, pub speaker_mask: SpeakerMask, pub pts: Option<RationalTime> }` (reusable pre-allocated planar scratch, zero per-packet alloc).
   - `DecodeStatus { Decoded { frames: usize }, NeedMoreData, FallbackToCoreBed }`
   - `AudioDecoder` trait: `decode_packet(&mut self, pkt: &[u8], out: &mut AudioFrameBuf) -> Result<DecodeStatus>`, `flush(&mut self)`, `track_meta(&self) -> &AudioTrackMeta`.
-- [ ] Keep all `codecs/*` decoders outputting native sample rates (`44.1/48/96/192 kHz`) — **NO** resampling inside decoders (`p2_338`).
-- [ ] Initialize fuzz workspace (`fuzz/Cargo.toml` depending on `libfuzzer-sys` + `qhs-media` + `qhs-mux`, with `fuzz/fuzz_targets/` directory).
+- [x] Keep all `codecs/*` decoders outputting native sample rates (`44.1/48/96/192 kHz`) — **NO** resampling inside decoders (`p2_338`).
+- [x] Initialize fuzz workspace (`fuzz/Cargo.toml` depending on `libfuzzer-sys` + `qhs-media` + `qhs-mux`, with `fuzz/fuzz_targets/` directory).
 
 #### 2B. `crates/qhs-media/src/codecs/ac3/`
-- [ ] `sync.rs`: Frame sync (`0x0B77` + `0x770B` byteswap scratch), 256-entry CRC-16 LUT (`crc1` + `crc2` per A/52), BSI (`bsid <= 8` AC-3, `bsid = 10..16` E-AC-3), explicit `dialnorm == 0` A/52 reserved handling (`p1_292`), `8` substreams max (`p1_048`).
-- [ ] `exponents.rs`: `const` 125-entry exponent LUT, D15/D25/D45 unpacking, E-AC-3 AHT 6-block exponent reuse.
-- [ ] `bitalloc.rs`: `const` `bap` LUTs, dirty-flag `bap[]` caching across blocks `1..5`, full A/52 masking curve loop (**NEVER** shortcut `bap=0` when `csnroffst == 0 && all fsnroffst == 0` per `p1_107`), `cplstre == 0` in block 0 allowed (`p1_055`).
-- [ ] `mantissa.rs`: `ieee754_bit_shift` scaling, asymmetric mantissa unpacking, AHT 6-block VQ (`hebap 1..7`) vs GAQ (`hebap 8..19` — governed strictly by `hebap`, NOT gain code == 0 per `p1_091`), E-AC-3 `dithflage == 0` -> `dithflag[ch] = false` (`p1_054`), SPX modulated noise, ECPL decorrelation, TPNP 128-sample pre-echo.
-- [ ] `imdct.rs`: 512-pt and 256-pt (short block) IMDCT via `qhs-asm-kernels::fft::imdct_window_ola`, verifying 512<->256 transition overlap-add alias cancellation (`p1_150`).
-- [ ] `joc.rs`: EMDF container parser -> OAMD object audio metadata + JOC spatial reconstruction (`64`-band QMF via `qhs-asm-kernels::qmf`, covariance/VBAP downmix matrix, linear parameter ramping, decorrelator, up to `16` JOC objects, automatic fallback to Core Bed on JOC/EMDF CRC error).
-- [ ] `mod.rs`: `Ac3Decoder` + `Eac3Decoder` implementing `AudioDecoder` with `DecoderMode::{CoreBedOnly, FullAtmosJoc}`, bypassing `dialnorm`/`dynrng` in raw decode while exposing them in `AudioTrackMeta`.
+- [x] `sync.rs`: Frame sync (`0x0B77` + `0x770B` byteswap scratch), 256-entry CRC-16 LUT (`crc1` + `crc2` per A/52), BSI (`bsid <= 8` AC-3, `bsid = 10..16` E-AC-3), explicit `dialnorm == 0` A/52 reserved handling (`p1_292`), `8` substreams max (`p1_048`).
+- [x] `exponents.rs`: `const` 125-entry exponent LUT, D15/D25/D45 unpacking, E-AC-3 AHT 6-block exponent reuse.
+- [x] `bitalloc.rs`: `const` `bap` LUTs, dirty-flag `bap[]` caching across blocks `1..5`, full A/52 masking curve loop (**NEVER** shortcut `bap=0` when `csnroffst == 0 && all fsnroffst == 0` per `p1_107`), `cplstre == 0` in block 0 allowed (`p1_055`).
+- [x] `mantissa.rs`: `ieee754_bit_shift` scaling, asymmetric mantissa unpacking, AHT 6-block VQ (`hebap 1..7`) vs GAQ (`hebap 8..19` — governed strictly by `hebap`, NOT gain code == 0 per `p1_091`), E-AC-3 `dithflage == 0` -> `dithflag[ch] = false` (`p1_054`), SPX modulated noise, ECPL decorrelation, TPNP 128-sample pre-echo.
+- [x] `imdct.rs`: 512-pt and 256-pt (short block) IMDCT via `qhs-asm-kernels::fft::imdct_window_ola`, verifying 512<->256 transition overlap-add alias cancellation (`p1_150`).
+- [x] `joc.rs`: EMDF container parser -> OAMD object audio metadata + JOC spatial reconstruction (`64`-band QMF via `qhs-asm-kernels::qmf`, covariance/VBAP downmix matrix, linear parameter ramping, decorrelator, up to `16` JOC objects, automatic fallback to Core Bed on JOC/EMDF CRC error).
+- [x] `mod.rs`: `Ac3Decoder` + `Eac3Decoder` implementing `AudioDecoder` with `DecoderMode::{CoreBedOnly, FullAtmosJoc}`, bypassing `dialnorm`/`dynrng` in raw decode while exposing them in `AudioTrackMeta`.
 
 #### 2C. Batch 2 Verification & Fuzz Target
-- [ ] Golden vector parity tests (`crates/qhs-media/tests/ac3_eac3_golden.rs`): `>= 90 dB` SNR (dithered RMS `<= 0.5 dB`) vs reference vectors for AC-3 2.0/5.1, E-AC-3 5.1/7.1, 512<->256 transitions, `csnroffst == 0`, and E-AC-3 Atmos JOC (`CoreBedOnly` + `FullAtmosJoc`).
-- [ ] Fuzz target `fuzz/fuzz_targets/fuzz_ac3_eac3_joc.rs`.
+- [x] Golden vector parity tests (`crates/qhs-media/tests/ac3_eac3_golden.rs`): `>= 90 dB` SNR (dithered RMS `<= 0.5 dB`) vs reference vectors for AC-3 2.0/5.1, E-AC-3 5.1/7.1, 512<->256 transitions, `csnroffst == 0`, and E-AC-3 Atmos JOC (`CoreBedOnly` + `FullAtmosJoc`).
+- [x] Fuzz target `fuzz/fuzz_targets/fuzz_ac3_eac3_joc.rs`.
 
 **Batch 2 Gate:**
 ```bash

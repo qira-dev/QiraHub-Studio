@@ -20,6 +20,7 @@
 #![warn(missing_docs)]
 
 mod bmff;
+pub mod codecs;
 pub mod decode;
 pub mod ffmpeg;
 pub mod resampler;
