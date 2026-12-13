@@ -45,6 +45,15 @@ impl LinearWeight {
             .tensors
             .get(name)
             .ok_or_else(|| AsrError::MissingModelComponent(name.to_owned()))?;
+        let expected = out_features
+            .checked_mul(in_features)
+            .ok_or_else(|| AsrError::InvalidGguf(format!("tensor `{name}` dimension overflow")))?;
+        if info.n_elems != expected {
+            return Err(AsrError::InvalidGguf(format!(
+                "tensor `{name}` element count {} does not match [{out_features}, {in_features}]",
+                info.n_elems
+            )));
+        }
         match info.ty {
             GgmlType::Q8_0 => Ok(Self::Q8_0 {
                 out_features,
@@ -233,14 +242,49 @@ impl WhisperModel {
         let tokenizer = WhisperTokenizer::from_vocab(gguf.tokenizer_vocab()?)?;
         let d_enc = cfg.n_audio_state;
         let d_dec = cfg.n_text_state;
+        if cfg.n_audio_head == 0
+            || cfg.n_text_head == 0
+            || d_enc == 0
+            || d_dec == 0
+            || !d_enc.is_multiple_of(cfg.n_audio_head)
+            || !d_dec.is_multiple_of(cfg.n_text_head)
+            || cfg.n_audio_ctx == 0
+            || cfg.n_text_ctx == 0
+            || cfg.n_vocab == 0
+        {
+            return Err(AsrError::InvalidGguf(
+                "invalid Whisper dimensions or zero/non-divisible head count".to_owned(),
+            ));
+        }
+
+        let check_len = |name: &str, v: &[f32], expected: usize| -> Result<()> {
+            if v.len() != expected {
+                return Err(AsrError::InvalidGguf(format!(
+                    "tensor `{name}` length {} != expected {expected}",
+                    v.len()
+                )));
+            }
+            Ok(())
+        };
 
         let conv1_w = gguf.read_tensor_f32("encoder.conv1.weight")?;
+        check_len("encoder.conv1.weight", &conv1_w, d_enc * cfg.n_mels * 3)?;
         let conv1_b = gguf.read_tensor_f32("encoder.conv1.bias")?;
+        check_len("encoder.conv1.bias", &conv1_b, d_enc)?;
         let conv2_w = gguf.read_tensor_f32("encoder.conv2.weight")?;
+        check_len("encoder.conv2.weight", &conv2_w, d_enc * d_enc * 3)?;
         let conv2_b = gguf.read_tensor_f32("encoder.conv2.bias")?;
+        check_len("encoder.conv2.bias", &conv2_b, d_enc)?;
         let enc_pos_emb = gguf.read_tensor_f32("encoder.positional_embedding")?;
+        check_len(
+            "encoder.positional_embedding",
+            &enc_pos_emb,
+            cfg.n_audio_ctx * d_enc,
+        )?;
         let enc_ln_w = gguf.read_tensor_f32("encoder.ln_post.weight")?;
+        check_len("encoder.ln_post.weight", &enc_ln_w, d_enc)?;
         let enc_ln_b = gguf.read_tensor_f32("encoder.ln_post.bias")?;
+        check_len("encoder.ln_post.bias", &enc_ln_b, d_enc)?;
 
         let mut enc_blocks = Vec::with_capacity(cfg.n_audio_layer);
         for l in 0..cfg.n_audio_layer {
@@ -265,9 +309,21 @@ impl WhisperModel {
         }
 
         let dec_tok_emb = gguf.read_tensor_f32("decoder.token_embedding.weight")?;
+        check_len(
+            "decoder.token_embedding.weight",
+            &dec_tok_emb,
+            cfg.n_vocab * d_dec,
+        )?;
         let dec_pos_emb = gguf.read_tensor_f32("decoder.positional_embedding")?;
+        check_len(
+            "decoder.positional_embedding",
+            &dec_pos_emb,
+            cfg.n_text_ctx * d_dec,
+        )?;
         let dec_ln_w = gguf.read_tensor_f32("decoder.ln.weight")?;
+        check_len("decoder.ln.weight", &dec_ln_w, d_dec)?;
         let dec_ln_b = gguf.read_tensor_f32("decoder.ln.bias")?;
+        check_len("decoder.ln.bias", &dec_ln_b, d_dec)?;
         let lm_head =
             LinearWeight::load(gguf, "decoder.token_embedding.weight", cfg.n_vocab, d_dec)?;
 

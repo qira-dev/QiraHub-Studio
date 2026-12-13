@@ -46,14 +46,16 @@ pub fn parse_marked_batch(decoded: &str, expected_len: usize) -> Option<Vec<Stri
     let mut search_from = 0usize;
     for i in 0..expected_len {
         let tag = format!("[L{i}]");
+        if decoded.matches(&tag).count() != 1 {
+            return None;
+        }
         let rel = decoded[search_from..].find(&tag)?;
         let abs = search_from + rel;
-        // Reject duplicate tag earlier or later
         positions.push((abs, tag.len()));
         search_from = abs + tag.len();
     }
-    // Check no extra `[L{expected_len}]` or duplicate `[L0]`
-    if decoded[search_from..].contains("[L0]") {
+    // Reject extra trailing markers such as `[L{expected_len}]`.
+    if decoded.contains(&format!("[L{expected_len}]")) {
         return None;
     }
 
@@ -150,5 +152,9 @@ mod tests {
         let parsed = parse_marked_batch("[L0] A\n[L1] B\n[L2] C", 3).unwrap();
         assert_eq!(parsed, vec!["A", "B", "C"]);
         assert!(parse_marked_batch("[L0] A\n[L2] C", 3).is_none());
+        // Duplicate [L0] or [L1], or extra [L3], must be rejected.
+        assert!(parse_marked_batch("[L0] A\n[L0] B\n[L1] C", 2).is_none());
+        assert!(parse_marked_batch("[L0] A\n[L1] B\n[L1] C", 2).is_none());
+        assert!(parse_marked_batch("[L0] A\n[L1] B\n[L2] C", 2).is_none());
     }
 }

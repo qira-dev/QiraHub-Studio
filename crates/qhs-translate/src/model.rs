@@ -132,13 +132,39 @@ impl NllbModel {
         let tokenizer = NllbTokenizer::from_vocab(vocab, scores)?;
         let d = cfg.d_model;
         let ff = cfg.d_ff;
+        if cfg.n_heads == 0
+            || d == 0
+            || ff == 0
+            || !d.is_multiple_of(cfg.n_heads)
+            || cfg.n_vocab == 0
+            || cfg.max_pos == 0
+        {
+            return Err(TranslateError::Model(qhs_asr::AsrError::InvalidGguf(
+                "invalid NLLB dimensions or zero/non-divisible head count".to_owned(),
+            )));
+        }
 
         let shared_emb = gguf.read_tensor_f32("model.shared.weight")?;
+        if shared_emb.len() != cfg.n_vocab * d {
+            return Err(TranslateError::Model(qhs_asr::AsrError::InvalidGguf(
+                format!(
+                    "model.shared.weight length {} != expected {}",
+                    shared_emb.len(),
+                    cfg.n_vocab * d
+                ),
+            )));
+        }
         let lm_head = LinearWeight::load(gguf, "model.shared.weight", cfg.n_vocab, d)?;
         let enc_ln_w = gguf.read_tensor_f32("encoder.layer_norm.weight")?;
         let enc_ln_b = gguf.read_tensor_f32("encoder.layer_norm.bias")?;
         let dec_ln_w = gguf.read_tensor_f32("decoder.layer_norm.weight")?;
         let dec_ln_b = gguf.read_tensor_f32("decoder.layer_norm.bias")?;
+        if enc_ln_w.len() != d || enc_ln_b.len() != d || dec_ln_w.len() != d || dec_ln_b.len() != d
+        {
+            return Err(TranslateError::Model(qhs_asr::AsrError::InvalidGguf(
+                "NLLB layer_norm tensor length mismatch".to_owned(),
+            )));
+        }
 
         let mut enc_layers = Vec::with_capacity(cfg.n_enc_layers);
         for l in 0..cfg.n_enc_layers {

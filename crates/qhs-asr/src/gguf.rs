@@ -24,6 +24,7 @@ const MAX_STRING_LEN: usize = 16 * 1024 * 1024;
 const MAX_ARRAY_LEN: usize = 1_000_000;
 const MAX_KV_COUNT: u64 = 100_000;
 const MAX_TENSOR_COUNT: u64 = 100_000;
+const MAX_VALUE_DEPTH: usize = 16;
 
 /// Supported GGML tensor storage formats in Whisper GGUF models.
 #[allow(non_camel_case_types)]
@@ -524,6 +525,15 @@ fn read_string<R: Read>(r: &mut R) -> Result<String> {
 }
 
 fn read_value<R: Read>(r: &mut R, ty: u32) -> Result<GgufValue> {
+    read_value_depth(r, ty, 0)
+}
+
+fn read_value_depth<R: Read>(r: &mut R, ty: u32, depth: usize) -> Result<GgufValue> {
+    if depth > MAX_VALUE_DEPTH {
+        return Err(AsrError::InvalidGguf(
+            "GGUF metadata array nesting exceeds safety cap".to_owned(),
+        ));
+    }
     match ty {
         0 => Ok(GgufValue::U8(read_u8(r)?)),
         1 => Ok(GgufValue::I8(read_u8(r)? as i8)),
@@ -543,7 +553,7 @@ fn read_value<R: Read>(r: &mut R, ty: u32) -> Result<GgufValue> {
             }
             let mut out = Vec::with_capacity(len);
             for _ in 0..len {
-                out.push(read_value(r, elem_ty)?);
+                out.push(read_value_depth(r, elem_ty, depth + 1)?);
             }
             Ok(GgufValue::Array(out))
         }
@@ -597,5 +607,23 @@ mod tests {
             gguf.read_tensor_f32("w").unwrap(),
             vec![1.0, -2.5, 3.25, 4.0]
         );
+    }
+
+    #[test]
+    fn rejects_deeply_nested_gguf_arrays() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(GGUF_MAGIC);
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&0u64.to_le_bytes()); // 0 tensors
+        buf.extend_from_slice(&1u64.to_le_bytes()); // 1 kv
+        push_str(&mut buf, "nested");
+        for _ in 0..=MAX_VALUE_DEPTH + 1 {
+            buf.extend_from_slice(&9u32.to_le_bytes()); // array
+            buf.extend_from_slice(&9u32.to_le_bytes()); // elem_ty = array
+            buf.extend_from_slice(&1u64.to_le_bytes()); // len = 1
+        }
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        assert!(GgufFile::from_bytes(buf).is_err());
     }
 }
