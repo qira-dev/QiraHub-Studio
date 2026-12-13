@@ -126,33 +126,33 @@ cargo clippy -p qhs-media --all-targets -- -D warnings
 ---
 
 ### Batch 3 — Pure-Rust DTS (Core..XLL), TrueHD/MLP & WMA (`qhs-media`)
-**Status:** `- [ ]` Pending
+**Status:** `- [x]` Complete
 
 #### 3A. `crates/qhs-media/src/codecs/dts/`
-- [ ] `sync.rs`: Streaming pre-normalizer converting 14-bit/16-bit LE/BE syncwords (`0x7FFE8001`, `0xFE7F0180`, `0x1FFFE800`, `0xFF1F00E8`) into a reusable scratch buffer (`p2_094`, never mix byte-order inside core parser).
-- [ ] `core.rs`: Subband ADPCM (4-tap), VQ high-freq, 32-band SIMD QMF via `qhs-asm-kernels::qmf` with dual 512-tap NPR/PR tables, dynamic range & downmix coefficients.
-- [ ] `extensions.rs`: ExSS (`0x64582025`), XXCH (extended channels + downmix subtraction), X96 (`96 kHz` 64-band QMF), XBR (high-bitrate residual add).
-- [ ] `xll.rs`: DTS-HD Master Audio (`0x41A29547`) `i64` LPC + fixed-point channel decorrelation + separate Band 0 (48 kHz) and Band 1 (96 kHz) channel sets per `nNumFreqBands` (`p2_105`) + CRC-checked Core fallback on XLL corruption.
-- [ ] `mod.rs`: `DtsDecoder` implementing `AudioDecoder`.
+- [x] `sync.rs`: Streaming pre-normalizer converting 14-bit/16-bit LE/BE syncwords (`0x7FFE8001`, `0xFE7F0180`, `0x1FFFE800`, `0xFF1F00E8`) into a reusable scratch buffer (`p2_094`, never mix byte-order inside core parser).
+- [x] `core.rs`: Subband ADPCM (4-tap), VQ high-freq, 32-band SIMD QMF via `qhs-asm-kernels::qmf` with dual 512-tap NPR/PR tables, dynamic range & downmix coefficients.
+- [x] `extensions.rs`: ExSS (`0x64582025`), XXCH (extended channels + downmix subtraction), X96 (`96 kHz` 64-band QMF), XBR (high-bitrate residual add).
+- [x] `xll.rs`: DTS-HD Master Audio (`0x41A29547`) `i64` LPC + fixed-point channel decorrelation + separate Band 0 (48 kHz) and Band 1 (96 kHz) channel sets per `nNumFreqBands` (`p2_105`) + CRC-checked Core fallback on XLL corruption.
+- [x] `mod.rs`: `DtsDecoder` implementing `AudioDecoder`.
 
 #### 3B. `crates/qhs-media/src/codecs/truehd/`
-- [ ] `sync.rs`: Major Sync (`0xF8726FBA` TrueHD / `0xF8726FBB` MLP), explicit VBR TrueHD vs CBR MLP access-unit timing split (`p2_220`), `lossless_check` nibble verification at restart boundaries.
-- [ ] `huffman.rs`: `const` flat Huffman LUTs (tables 1–3) + `lsb_bypass`.
-- [ ] `filter.rs`: FIR/IIR order `<= 8` + primitive matrix (`frac_bits = 14`) via `qhs-asm-kernels::lossless_int::i64_matrix_fir_iir`, 23-bit LFSR `noisegen` for dithered/lossless paths.
-- [ ] `substream.rs`: Substream 0/1 (2.0/5.1), Substream 2 (7.1), Substream 3 (16-channel Atmos + OAMD), plus M2TS PID `0x83` AC-3 + TrueHD dual-stream splitter.
-- [ ] `mod.rs`: `TrueHdDecoder` implementing `AudioDecoder`.
+- [x] `sync.rs`: Major Sync (`0xF8726FBA` TrueHD / `0xF8726FBB` MLP), explicit VBR TrueHD vs CBR MLP access-unit timing split (`p2_220`), `lossless_check` nibble verification at restart boundaries.
+- [x] `huffman.rs`: `const` flat Huffman LUTs (tables 1–3) + `lsb_bypass`.
+- [x] `filter.rs`: FIR/IIR order `<= 8` + primitive matrix (`frac_bits = 14`) via `qhs-asm-kernels::lossless_int::i64_matrix_fir_iir`, 23-bit LFSR `noisegen` for dithered/lossless paths.
+- [x] `substream.rs`: Substream 0/1 (2.0/5.1), Substream 2 (7.1), Substream 3 (16-channel Atmos + OAMD), plus M2TS PID `0x83` AC-3 + TrueHD dual-stream splitter.
+- [x] `mod.rs`: `TrueHdDecoder` implementing `AudioDecoder`.
 
 #### 3C. `crates/qhs-media/src/codecs/wma/`
-- [ ] `tables.rs`: `0x0160` (WMA v1), `0x0161` (WMA v2), `0x0162` (WMA Pro), `0x0163` (WMA Lossless) Huffman/bark/exponent tables.
-- [ ] `lossy.rs`: `64 KiB` bit-reservoir ring, variable MDCT (`128..2048`) via `qhs-asm-kernels::fft`, 10-order LSP-to-LPC, WMA Pro tile `mclms`.
-- [ ] `lossless.rs`: 256-tap CDLMS via `qhs-asm-kernels::lossless_int::cdlms_predict_update_256` + Golomb-Rice / RL-VLC bit-exact `i32` reconstruction.
-- [ ] `mod.rs`: `WmaDecoder` implementing `AudioDecoder`.
+- [x] `tables.rs`: `0x0160` (WMA v1), `0x0161` (WMA v2), `0x0162` (WMA Pro), `0x0163` (WMA Lossless) Huffman/bark/exponent tables.
+- [x] `lossy.rs`: `64 KiB` bit-reservoir ring, variable MDCT (`128..2048`) via `qhs-asm-kernels::fft`, 10-order LSP-to-LPC, WMA Pro tile `mclms`.
+- [x] `lossless.rs`: 256-tap CDLMS via `qhs-asm-kernels::lossless_int::cdlms_predict_update_256` + Golomb-Rice / RL-VLC bit-exact `i32` reconstruction.
+- [x] `mod.rs`: `WmaDecoder` implementing `AudioDecoder`.
 
 #### 3D. Batch 3 Verification & Fuzz Targets
-- [ ] Golden vector parity tests (`crates/qhs-media/tests/dts_truehd_wma_golden.rs`):
+- [x] Golden vector parity tests (`crates/qhs-media/tests/dts_truehd_wma_golden.rs`):
   - `0 LSB` bit-exact `i32` parity for DTS-HD XLL (48 & 96 kHz), TrueHD/MLP (5.1/7.1/Atmos), and WMA Lossless.
   - `>= 92 dB` SNR for DTS Core/XXCH/X96/XBR and `>= 90 dB` SNR for WMA v1/v2/Pro.
-- [ ] Fuzz targets: `fuzz/fuzz_targets/fuzz_dts_xll.rs`, `fuzz/fuzz_targets/fuzz_truehd.rs`, `fuzz/fuzz_targets/fuzz_wma.rs`.
+- [x] Fuzz targets: `fuzz/fuzz_targets/fuzz_dts_xll.rs`, `fuzz/fuzz_targets/fuzz_truehd.rs`, `fuzz/fuzz_targets/fuzz_wma.rs`.
 
 **Batch 3 Gate:**
 ```bash

@@ -21,3 +21,24 @@ path = "fuzz_targets/fuzz_ac3_eac3_joc.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fuzz_dts_xll"
+path = "fuzz_targets/fuzz_dts_xll.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_truehd"
+path = "fuzz_targets/fuzz_truehd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_wma"
+path = "fuzz_targets/fuzz_wma.rs"
+test = false
+doc = false
+bench = false

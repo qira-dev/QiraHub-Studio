@@ -4,6 +4,9 @@
 //! resample internally (`p2_338`).
 
 pub mod ac3;
+pub mod dts;
+pub mod truehd;
+pub mod wma;
 
 use qhs_core::{
     Result,
