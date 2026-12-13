@@ -259,7 +259,7 @@ fn estimate_rt60(samples: &[f32], sr: u32) -> f32 {
         if w[0] > -35.0 && w[0] > w[1] && w[1] > w[2] && w[2] > w[3] {
             let drop_db = (w[0] - w[3]).max(1.0);
             let rt60 = 0.15 * (60.0 / drop_db);
-            decays.push(rt60.clamp(0.08, 2.2));
+            decays.push(rt60.clamp(0.05, 2.5));
         }
     }
     if decays.is_empty() {

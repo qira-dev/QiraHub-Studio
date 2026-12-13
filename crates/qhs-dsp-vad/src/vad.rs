@@ -138,8 +138,11 @@ impl Vad {
     /// final partial hop is padded with silence by the caller.
     pub fn push(&mut self, hop: &[f32]) {
         let take = hop.len().min(HOP);
-        self.window.drain(..take);
+        self.window.drain(..HOP);
         self.window.extend_from_slice(&hop[..take]);
+        if take < HOP {
+            self.window.resize(WIN, 0.0);
+        }
 
         let rms = {
             let sum: f64 = self

@@ -66,16 +66,29 @@ pub(crate) fn extract_with(
     };
     // Drain stderr on its own thread so a chatty FFmpeg cannot block on a
     // full pipe while this thread is busy copying stdout.
-    let stderr_thread = child.stderr.take().map(|mut pipe| {
+    let stderr_thread = child.stderr.take().map(|pipe| {
         std::thread::spawn(move || {
             let mut captured = Vec::new();
-            let _ = pipe.read_to_end(&mut captured);
+            let _ = pipe.take(64 * 1024).read_to_end(&mut captured);
             captured
         })
     });
 
-    let mut sink = PcmSink::create(out_path)?;
+    let mut sink = match PcmSink::create(out_path) {
+        Ok(sink) => sink,
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(handle) = stderr_thread {
+                let _ = handle.join();
+            }
+            return Err(err);
+        }
+    };
     let copied = copy_pcm(&mut stdout, &mut sink);
+    if copied.is_err() {
+        let _ = child.kill();
+    }
     // Always reap the child, even if copying failed.
     let status = child.wait();
     let stderr_text = stderr_thread

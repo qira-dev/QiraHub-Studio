@@ -84,7 +84,7 @@ impl TimelinePacker {
         // never run backwards from here, but stay safe if one does.
         let start = start.max(0).unsigned_abs();
         let previous = self.cursor;
-        self.cursor = start.saturating_add(frames);
+        self.cursor = self.cursor.max(start.saturating_add(frames));
         if start > previous {
             let gap = start - previous;
             let silence = u64::from(gap > self.tolerance) * gap;
@@ -121,6 +121,22 @@ mod tests {
         );
         // And the next packet follows immediately.
         assert_eq!(p.place(Some(96_064), 1024), Placement::AS_IS);
+    }
+
+    #[test]
+    fn cursor_never_rewinds_on_overlapping_packet() {
+        let mut p = packer();
+        assert_eq!(p.place(Some(0), 2000), Placement::AS_IS);
+        // Packet starts 500 frames early and only has 200 frames: cursor must stay at 2000.
+        assert_eq!(
+            p.place(Some(1500), 200),
+            Placement {
+                silence: 0,
+                trim: 200
+            }
+        );
+        // Next packet at 2000 has 0 gap, not 300 frames of false silence.
+        assert_eq!(p.place(Some(2000), 1000), Placement::AS_IS);
     }
 
     #[test]

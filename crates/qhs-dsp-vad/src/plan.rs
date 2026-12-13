@@ -108,11 +108,16 @@ pub fn plan_from_pcm_file(path: &Path, config: &VadConfig) -> Result<Vec<SpeechS
     Ok(build_segments(&vad, total, config))
 }
 
-/// Builds the VAD plan from a in-memory `16 kHz` mono buffer.
+/// Builds the VAD plan from a in-memory `16 kHz` mono buffer, streaming
+/// in 1-second chunks to avoid cloning the full input buffer.
 pub fn plan_from_samples(pcm: &[f32], config: &VadConfig) -> Vec<SpeechSegment> {
     let mut scorer = Scorer::new(pcm.len() / HOP + 1);
-    let mut samples = pcm.to_vec();
-    scorer.push(&mut samples);
+    let mut chunk = Vec::with_capacity(READ_SAMPLES);
+    for slice in pcm.chunks(READ_SAMPLES) {
+        chunk.clear();
+        chunk.extend_from_slice(slice);
+        scorer.push(&mut chunk);
+    }
     let (vad, total) = scorer.finish();
     build_segments(&vad, total, config)
 }
@@ -269,15 +274,18 @@ fn build_segments(vad: &Vad, total_samples: usize, config: &VadConfig) -> Vec<Sp
 
     // 5. Over-long segments are cut at a valley.
     let energy = vad.energy();
+    let max_chunk = hops(config.max_chunk_ms).max(1);
+    let valley_lo = hops(config.valley_lo_ms).min(max_chunk);
+    let valley_hi = hops(config.valley_hi_ms).clamp(valley_lo, max_chunk);
     let mut pieces: Vec<(usize, usize)> = Vec::with_capacity(padded.len());
     for &(start, end) in &padded {
         split_at_valleys(
             energy,
             start,
             end,
-            hops(config.max_chunk_ms),
-            hops(config.valley_lo_ms),
-            hops(config.valley_hi_ms),
+            max_chunk,
+            valley_lo,
+            valley_hi,
             &mut pieces,
         );
     }
@@ -364,34 +372,34 @@ fn merge_runs(runs: Vec<(usize, usize)>, max_gap: usize) -> Vec<(usize, usize)> 
 /// start.
 fn split_at_valleys(
     energy: &[f32],
-    start: usize,
+    mut start: usize,
     end: usize,
     max: usize,
     search_from: usize,
     search_to: usize,
     out: &mut Vec<(usize, usize)>,
 ) {
-    if end <= start {
-        return;
+    let max = max.max(1);
+    while end > start {
+        if end - start <= max {
+            out.push((start, end));
+            break;
+        }
+        // The window never reaches past the limit, so a cut always leaves the
+        // piece before it within the limit.
+        let lo = (start + search_from).min(end.saturating_sub(1));
+        let hi = (start + search_to).min(start + max).min(end);
+        let cut = if lo < hi {
+            smoothed_argmin(energy, lo, hi, hops(100))
+        } else {
+            // No window to look in; the cut goes where the limit is.
+            start + max
+        };
+        // Always advance by at least 1 hop so the loop strictly terminates.
+        let cut = cut.clamp(start + 1, end - 1);
+        out.push((start, cut));
+        start = cut;
     }
-    if end - start <= max {
-        out.push((start, end));
-        return;
-    }
-    // The window never reaches past the limit, so a cut always leaves the
-    // piece before it within the limit.
-    let lo = (start + search_from).min(end.saturating_sub(1));
-    let hi = (start + search_to).min(start + max).min(end);
-    let cut = if lo < hi {
-        smoothed_argmin(energy, lo, hi, hops(100))
-    } else {
-        // No window to look in; the cut goes where the limit is.
-        start + max
-    };
-    // Always some speech on both sides of a cut.
-    let cut = cut.clamp(start + 1, end - 1);
-    split_at_valleys(energy, start, cut, max, search_from, search_to, out);
-    split_at_valleys(energy, cut, end, max, search_from, search_to, out);
 }
 
 /// Index of the lowest mean of `energy` over a `radius`-wide window on each
@@ -1012,5 +1020,20 @@ mod tests {
         assert_eq!(hops(config.max_chunk_ms), 2_800);
         assert_eq!(hops(config.valley_lo_ms), 2_000);
         assert_eq!(hops(config.valley_hi_ms), 2_800);
+    }
+
+    #[test]
+    fn invalid_vad_config_does_not_panic_or_overflow_stack() {
+        let speech = timeline(CLEAN, &[s(12.0)]).0;
+        for max_chunk_ms in [0, 10] {
+            let cfg = VadConfig {
+                max_chunk_ms,
+                valley_lo_ms: 500,
+                valley_hi_ms: 1_000,
+                ..VadConfig::default()
+            };
+            let segs = plan_from_samples(&speech, &cfg);
+            assert!(!segs.is_empty());
+        }
     }
 }

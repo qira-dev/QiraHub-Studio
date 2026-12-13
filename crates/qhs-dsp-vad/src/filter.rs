@@ -51,11 +51,21 @@ impl Biquad {
         Self::butterworth_hpf(80.0, 16_000.0)
     }
 
-    /// Filters one sample.
+    /// Filters one sample. Non-finite inputs are treated as `0.0` and any
+    /// non-finite filter state is reset so a single corrupt sample cannot
+    /// latch the filter permanently.
     pub fn tick(&mut self, x: f32) -> f32 {
-        let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2
+        let x = if x.is_finite() { x } else { 0.0 };
+        let y = self.b0 * x + self.x1 * self.b1 + self.x2 * self.b2
             - self.a1 * self.y1
             - self.a2 * self.y2;
+        if !y.is_finite() {
+            self.x1 = 0.0;
+            self.x2 = 0.0;
+            self.y1 = 0.0;
+            self.y2 = 0.0;
+            return 0.0;
+        }
         self.x2 = self.x1;
         self.x1 = x;
         self.y2 = self.y1;
@@ -192,6 +202,11 @@ impl RmsAgc {
 
     /// Sets the gain from the block's own level, then applies it.
     fn condition(&mut self, len: usize) {
+        for sample in &mut self.block[..len] {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
+        }
         // The *input* is measured. Measuring after the gain would close a
         // feedback loop that converges on `sqrt(target/rms)`.
         let energy: f64 = self.block[..len]
@@ -199,6 +214,7 @@ impl RmsAgc {
             .map(|&x| f64::from(x) * f64::from(x))
             .sum();
         let rms = (energy / len as f64).sqrt() as f32;
+        let rms = if rms.is_finite() { rms } else { 0.0 };
 
         // The loud speech of the last few seconds: smoothed, then held.
         self.smooth_level += (rms - self.smooth_level) * self.smooth;
@@ -667,5 +683,23 @@ mod tests {
         assert_eq!(output.len(), speech.len());
         assert!((rms_of(&output[16_000..]) - 0.16).abs() < 0.02);
         assert!(conditioner.gain() > 14.0);
+    }
+
+    #[test]
+    fn non_finite_sample_does_not_latch_biquad_or_agc() {
+        let mut sig = tone(0.5, 0.1, 0.0);
+        sig[100] = f32::NAN;
+        sig[101] = f32::INFINITY;
+        sig[102] = f32::NEG_INFINITY;
+        let mut out = Vec::new();
+        let mut cond = Conditioner::new();
+        cond.process(&sig, &mut out);
+        cond.flush(&mut out);
+        assert_eq!(out.len(), sig.len());
+        assert!(out.iter().all(|x| x.is_finite()));
+        assert!(
+            rms_of(&out[4_000..]) > 0.05,
+            "signal after NaN must recover"
+        );
     }
 }

@@ -90,6 +90,8 @@ struct Poly {
     input_len: i64,
     /// Index of the next output sample.
     next_out: i64,
+    /// Set once `flush()` has been called so repeated flushes or post-flush writes are safe no-ops.
+    finished: bool,
 }
 
 impl Resampler {
@@ -138,6 +140,7 @@ impl Resampler {
                 buf_start: 0,
                 input_len: 0,
                 next_out: 0,
+                finished: false,
             }),
         })
     }
@@ -166,6 +169,9 @@ impl Resampler {
         match &mut self.inner {
             Inner::Identity => out.extend_from_slice(input),
             Inner::Poly(poly) => {
+                if poly.finished {
+                    return;
+                }
                 poly.buf.extend_from_slice(input);
                 poly.input_len += input.len() as i64;
                 poly.drain(out);
@@ -182,6 +188,10 @@ impl Resampler {
     pub fn flush(&mut self, out: &mut Vec<f32>) {
         out.clear();
         if let Inner::Poly(poly) = &mut self.inner {
+            if poly.finished {
+                return;
+            }
+            poly.finished = true;
             // Stand in for the silence after the stream, so the last outputs
             // read a whole window without special cases.
             poly.buf.resize(poly.buf.len() + poly.taps, 0.0);
@@ -278,7 +288,7 @@ fn design(up: usize, down: usize, taps: usize) -> Vec<f32> {
     // Cutoff in cycles per *input* sample. When decimating, the output
     // Nyquist is `fout / 2 = fin * up / (2 * down)`; when interpolating the
     // input Nyquist is the limit.
-    let fc = 0.5 * (up.min(down) as f64 / down.max(1) as f64).min(1.0) * ROLLOFF;
+    let fc = 0.5 * (up as f64 / down.max(1) as f64).min(1.0) * ROLLOFF;
     let i0_beta = bessel_i0(KAISER_BETA);
     let mut coeffs = vec![0.0f32; up * taps];
     for phase in 0..up {
@@ -853,5 +863,46 @@ mod tests {
         assert!(Resampler::try_new(u32::MAX).is_err());
         // Coprime rate with 16_000 that would exceed MAX_COEFF_ELEMS (16_000 * 1024 = 16M > 4M)
         assert!(Resampler::try_new(383_999).is_err());
+    }
+
+    #[test]
+    fn upsampling_preserves_3khz_speech_passband() {
+        for rate in [8_000u32, 11_025, 12_000] {
+            let n = rate as usize;
+            let input: Vec<f32> = (0..n)
+                .map(|i| (2.0 * PI * 3_000.0 * i as f64 / f64::from(rate)).sin() as f32)
+                .collect();
+            let mut r = Resampler::new(rate);
+            let mut out = Vec::new();
+            let mut tail = Vec::new();
+            r.process(&input, &mut out);
+            r.flush(&mut tail);
+            out.extend(tail);
+            // Skip edge transients (200 ms) and check RMS is near 1/sqrt(2) = 0.707
+            let mid = &out[3_200..out.len() - 3_200];
+            let rms = (mid
+                .iter()
+                .map(|&x| f64::from(x) * f64::from(x))
+                .sum::<f64>()
+                / mid.len() as f64)
+                .sqrt();
+            assert!(
+                (rms - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.03,
+                "rate {rate} Hz 3kHz RMS={rms}"
+            );
+        }
+    }
+
+    #[test]
+    fn flush_is_idempotent_and_process_after_flush_is_noop() {
+        let mut r = Resampler::new(48_000);
+        let mut out = Vec::new();
+        r.process(&[0.5; 480], &mut out);
+        r.flush(&mut out);
+        assert!(!out.is_empty());
+        r.flush(&mut out);
+        assert!(out.is_empty(), "second flush must be a no-op");
+        r.process(&[0.5; 480], &mut out);
+        assert!(out.is_empty(), "process after flush must be a no-op");
     }
 }

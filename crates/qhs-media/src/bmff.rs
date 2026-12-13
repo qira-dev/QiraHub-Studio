@@ -24,6 +24,10 @@ use std::{
 /// Largest leaf body that is read into memory. An edit list only needs
 /// 12–20 bytes per entry; anything bigger than this is not trusted.
 const MAX_LEAF: u64 = 1024 * 1024;
+/// Maximum number of `trak` boxes parsed from a single `moov`.
+const MAX_TRACKS: usize = 1024;
+/// Maximum number of `elst` entries parsed from a single track.
+const MAX_EDITS: usize = 4096;
 
 /// Handler type of an audio track.
 const HANDLER_AUDIO: [u8; 4] = *b"soun";
@@ -60,6 +64,8 @@ pub(crate) struct TrackHeader {
     pub media_timescale: Option<u32>,
     /// FourCC of the first `stsd` sample entry; `enca` marks encryption.
     pub sample_entry: Option<[u8; 4]>,
+    /// True if `stsd` sample entry contains a `sinf` or `schm` protection box.
+    pub has_sinf: bool,
     /// `elst` entries in order: `(segment_duration, media_time)`. An *empty*
     /// edit, which presents silence, has `media_time == -1`.
     pub edits: Vec<(u64, i64)>,
@@ -114,7 +120,8 @@ impl TrackHeader {
 
     /// Whether this is an audio track whose samples are encrypted.
     pub(crate) fn is_encrypted_audio(&self) -> bool {
-        self.handler == Some(HANDLER_AUDIO) && self.sample_entry == Some(SAMPLE_ENTRY_ENCRYPTED)
+        self.handler == Some(HANDLER_AUDIO)
+            && (self.sample_entry == Some(SAMPLE_ENTRY_ENCRYPTED) || self.has_sinf)
     }
 }
 
@@ -206,7 +213,15 @@ fn read_moov_inner<R: Read + Seek>(reader: &mut R) -> io::Result<Option<Moov>> {
                             moov.movie_timescale = fullbox_u32(&body, 12, 20);
                         }
                     }
-                    b"trak" => moov.tracks.push(read_trak(reader, child)?),
+                    b"trak" => {
+                        if moov.tracks.len() >= MAX_TRACKS {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "ISO-BMFF moov exceeds maximum track count",
+                            ));
+                        }
+                        moov.tracks.push(read_trak(reader, child)?);
+                    }
                     _ => {}
                 }
                 Ok(())
@@ -257,6 +272,7 @@ fn read_trak<R: Read + Seek>(reader: &mut R, trak: Child) -> io::Result<TrackHea
                                     // stsd: version/flags, entry_count, then
                                     // the first sample entry's size and type.
                                     track.sample_entry = fourcc(&body, 12);
+                                    track.has_sinf = stsd_has_protection_box(&body);
                                 }
                                 Ok(())
                             })?;
@@ -280,7 +296,8 @@ fn parse_elst(body: &[u8]) -> Vec<(u64, i64)> {
     let Some(count) = body.get(4..8) else {
         return Vec::new();
     };
-    let count = u32::from_be_bytes([count[0], count[1], count[2], count[3]]) as usize;
+    let count =
+        (u32::from_be_bytes([count[0], count[1], count[2], count[3]]) as usize).min(MAX_EDITS);
     let (entry_len, wide) = if body.first() == Some(&1) {
         (20, true)
     } else {
@@ -305,6 +322,40 @@ fn parse_elst(body: &[u8]) -> Vec<(u64, i64)> {
         edits.push((segment, media_time));
     }
     edits
+}
+
+/// Checks whether the first AudioSampleEntry in `stsd` contains a `sinf` or `schm` box.
+fn stsd_has_protection_box(body: &[u8]) -> bool {
+    let Some(size_bytes) = body.get(8..12) else {
+        return false;
+    };
+    let entry_size =
+        u32::from_be_bytes([size_bytes[0], size_bytes[1], size_bytes[2], size_bytes[3]]) as usize;
+    let entry_end = 8usize.saturating_add(entry_size).min(body.len());
+    // AudioSampleEntry version is at offset 16 inside the sample entry (8 + 16 = 24).
+    let version = body
+        .get(24..26)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+        .unwrap_or(0);
+    let mut pos = match version {
+        0 => 8 + 28,
+        1 => 8 + 28 + 16,
+        2 => 8 + 28 + 36,
+        _ => return false,
+    };
+    while pos + 8 <= entry_end {
+        let sz =
+            u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
+        let kind = &body[pos + 4..pos + 8];
+        if kind == b"sinf" || kind == b"schm" {
+            return true;
+        }
+        if sz < 8 {
+            break;
+        }
+        pos = pos.saturating_add(sz);
+    }
+    false
 }
 
 /// A version 0 / version 1 full box keeps the same 32-bit field at two

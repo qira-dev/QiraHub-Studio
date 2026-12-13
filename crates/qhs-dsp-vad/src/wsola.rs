@@ -109,12 +109,15 @@ pub fn compute_clamped_target_frames(
     if src_frames == 0 || nominal_target_frames == 0 || sample_rate == 0 {
         return (src_frames, false);
     }
-    let max_borrow_frames = ((trailing_gap_ms / 2) * u64::from(sample_rate) / 1_000) as usize;
+    let max_borrow_frames = ((u128::from(trailing_gap_ms) / 2) * u128::from(sample_rate) / 1_000)
+        .min(usize::MAX as u128) as usize;
     let min_frames_for_118 = ((src_frames as f64) / f64::from(WSOLA_MAX_SPEED)).ceil() as usize;
     let max_frames_for_085 = ((src_frames as f64) / f64::from(WSOLA_MIN_SPEED)).floor() as usize;
 
     let effective_target = if nominal_target_frames < min_frames_for_118 {
-        (nominal_target_frames + max_borrow_frames).min(min_frames_for_118)
+        nominal_target_frames
+            .saturating_add(max_borrow_frames)
+            .min(min_frames_for_118)
     } else {
         nominal_target_frames
     };
@@ -149,7 +152,6 @@ pub fn wsola_stretch_stereo(
     let dur_ms = (src_frames as u64 * 1_000) / u64::from(cfg.sample_rate);
     if dur_ms < WSOLA_BYPASS_MS || nominal_target_frames == src_frames {
         let mut out = stereo[..(src_frames * 2)].to_vec();
-        apply_edge_crossfade(&mut out, cfg.sample_rate);
         flush_subnormals(&mut out);
         return WsolaResult {
             stereo_48k: out,
@@ -329,10 +331,14 @@ mod tests {
         let frames = sr as usize; // 1.0s
         let mut stereo = Vec::with_capacity(frames * 2);
         for i in 0..frames {
-            let v = 0.4 * (2.0 * PI * 440.0 * (i as f32) / (sr as f32)).sin();
-            stereo.push(v);
-            stereo.push(v);
+            let t = (i as f32) / (sr as f32);
+            let l = 0.4 * (2.0 * PI * 440.0 * t).sin();
+            let r =
+                0.35 * (2.0 * PI * 440.0 * t + 0.15).sin() + 0.05 * (2.0 * PI * 880.0 * t).sin();
+            stereo.push(l);
+            stereo.push(r);
         }
+        let orig_corr = pearson_lr(&stereo);
 
         let mut scratch = WsolaScratch::default();
         for &ratio in &[0.85f64, 0.92, 1.0, 1.10, 1.18] {
@@ -352,8 +358,8 @@ mod tests {
             );
             let corr = pearson_lr(&res.stereo_48k);
             assert!(
-                corr > 0.99,
-                "L/R correlation {corr} <= 0.99 at ratio {ratio}"
+                (corr - orig_corr).abs() < 0.03,
+                "L/R correlation drifted from {orig_corr} to {corr} at ratio {ratio}"
             );
         }
 
@@ -373,6 +379,10 @@ mod tests {
             &mut scratch,
         );
         assert_eq!(bypass.applied_speed, 1.0);
-        assert_eq!(bypass.stereo_48k.len(), micro.len());
+        assert_eq!(bypass.stereo_48k, micro);
+
+        // Overflow guard on huge trailing_gap_ms.
+        let (clamped_big, _) = compute_clamped_target_frames(frames, frames / 2, u64::MAX, sr);
+        assert!(clamped_big > 0);
     }
 }

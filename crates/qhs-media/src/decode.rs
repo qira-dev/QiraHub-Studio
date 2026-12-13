@@ -280,10 +280,11 @@ fn extract_pure_rust(
         });
     }
 
-    let container = container_of(&*opened.format);
-    // ISO-BMFF timestamps count from the track's first sample whatever its
-    // edit list says, so there the edit list is the only timeline source.
-    let trust_timestamps = container != bmff::Edits::ISO_BMFF;
+    // Use timeline packer across all containers (including ISO-BMFF) after
+    // applying any edit-list head offset so dropped/corrupt packets are
+    // silence-filled rather than shifting subsequent audio earlier.
+    let _container = container_of(&*opened.format);
+    let trust_timestamps = true;
 
     let params = track_audio_params(&*opened.format, selected.track_id, media_path)?;
     let source_rate = params.sample_rate.unwrap_or(TARGET_RATE);
@@ -293,6 +294,16 @@ fn extract_pure_rust(
         .map_or(1, |channels| channels.count());
     let time_base = find_track(&*opened.format, selected.track_id, media_path)?.time_base;
     let lead = Lead::from_edit(opened.edits.lead_edit(selected.track_id), source_rate);
+    let max_silence_frames = u64::from(source_rate.max(1)).saturating_mul(86_400);
+    if lead.silence > max_silence_frames {
+        return Err(decode_failed(
+            media_path,
+            format!(
+                "edit list lead-in ({} frames) exceeds 24h safety cap",
+                lead.silence
+            ),
+        ));
+    }
 
     let mut decoder = registry()
         .make_audio_decoder(&params, &AudioDecoderOptions::default())
@@ -390,6 +401,15 @@ fn extract_pure_rust(
                 &mut resampled,
             )?;
             lead_in_emitted = true;
+        }
+        if placement.silence > max_silence_frames {
+            return Err(decode_failed(
+                media_path,
+                format!(
+                    "timeline gap ({} frames) exceeds 24h safety cap",
+                    placement.silence
+                ),
+            ));
         }
         write_silence(
             placement.silence,
@@ -546,8 +566,8 @@ fn extract_dual_tap_pure_rust(
         });
     }
 
-    let container = container_of(&*opened.format);
-    let trust_timestamps = container != bmff::Edits::ISO_BMFF;
+    let _container = container_of(&*opened.format);
+    let trust_timestamps = true;
 
     let params = track_audio_params(&*opened.format, selected.track_id, media_path)?;
     let source_rate = params.sample_rate.unwrap_or(TARGET_RATE);
@@ -557,8 +577,19 @@ fn extract_dual_tap_pure_rust(
         .map_or(1, |channels| channels.count());
     let time_base = find_track(&*opened.format, selected.track_id, media_path)?.time_base;
     let lead = Lead::from_edit(opened.edits.lead_edit(selected.track_id), source_rate);
+    let max_silence_frames = u64::from(source_rate.max(1)).saturating_mul(86_400);
+    if lead.silence > max_silence_frames {
+        return Err(decode_failed(
+            media_path,
+            format!(
+                "edit list lead-in ({} frames) exceeds 24h safety cap",
+                lead.silence
+            ),
+        ));
+    }
     let track0_effective_start_ns = if source_rate > 0 {
-        ((lead.silence as i128 * 1_000_000_000) / i128::from(source_rate)) as i64
+        i64::try_from((lead.silence as i128 * 1_000_000_000) / i128::from(source_rate))
+            .unwrap_or(i64::MAX)
     } else {
         0
     };
@@ -681,6 +712,15 @@ fn extract_dual_tap_pure_rust(
                 &mut resampled_48_interleaved,
             )?;
             lead_in_emitted = true;
+        }
+        if placement.silence > max_silence_frames {
+            return Err(decode_failed(
+                media_path,
+                format!(
+                    "timeline gap ({} frames) exceeds 24h safety cap",
+                    placement.silence
+                ),
+            ));
         }
         write_dual_silence(
             placement.silence,
@@ -818,8 +858,10 @@ impl PcmSink {
                 io::Error::new(io::ErrorKind::InvalidInput, "not a file path"),
             )
         })?;
+        static PART_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nonce = PART_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut partial_name = name.to_os_string();
-        partial_name.push(".part");
+        partial_name.push(format!(".{}.{}.part", std::process::id(), nonce));
         let partial = match &parent {
             Some(parent) => parent.join(partial_name),
             None => PathBuf::from(partial_name),
@@ -1189,12 +1231,17 @@ fn track_duration_ms(format: &dyn FormatReader, audio: &AudioTrackInfo) -> Optio
         .iter()
         .find(|track| track.id == audio.track_id)?;
     let rate = u64::from(track.codec_params.as_ref()?.audio()?.sample_rate?);
+    if rate == 0 {
+        return None;
+    }
     match (track.duration, track.time_base) {
         (Some(duration), Some(time_base)) => {
             let time = time_base.calc_duration(Duration::new(duration.get()))?;
             Some(u64::try_from(time.as_millis()).ok()?)
         }
-        _ => track.num_frames.map(|frames| frames * 1_000 / rate),
+        _ => track
+            .num_frames
+            .and_then(|frames| u64::try_from(u128::from(frames) * 1_000 / u128::from(rate)).ok()),
     }
 }
 
@@ -1242,10 +1289,6 @@ mod tests {
                 std::env::temp_dir().join(format!("qhs-decode-{tag}-{}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
-        }
-
-        fn part_of(&self, name: &str) -> PathBuf {
-            self.0.join(format!("{name}.part"))
         }
     }
 
@@ -1369,31 +1412,28 @@ mod tests {
         let dir = TempDir::new("sink-publish");
         let path = dir.0.join("audio.f32");
         let mut sink = PcmSink::create(&path).unwrap();
+        let partial = sink.partial.clone();
         assert!(!path.exists(), "nothing is published yet");
-        assert!(
-            dir.part_of("audio.f32").exists(),
-            "samples go to the partial file"
-        );
+        assert!(partial.exists(), "samples go to the partial file");
         sink.write(&[0.25, -0.5]).unwrap();
         assert_eq!(sink.samples(), 2);
         assert_eq!(sink.finish().unwrap(), 2);
         assert_eq!(read_f32(&path), vec![0.25, -0.5]);
-        assert!(
-            !dir.part_of("audio.f32").exists(),
-            "the partial file is gone"
-        );
+        assert!(!partial.exists(), "the partial file is gone");
     }
 
     #[test]
     fn a_sink_that_never_finishes_leaves_nothing_behind() {
         let dir = TempDir::new("sink-abandon");
         let path = dir.0.join("audio.f32");
-        {
+        let partial = {
             let mut sink = PcmSink::create(&path).unwrap();
+            let partial = sink.partial.clone();
             sink.write(&[0.5; 1_000]).unwrap();
-        }
+            partial
+        };
         assert!(!path.exists());
-        assert!(!dir.part_of("audio.f32").exists());
+        assert!(!partial.exists());
     }
 
     #[test]
